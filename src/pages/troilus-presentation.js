@@ -46,12 +46,8 @@ const COPY = {
       ['US$17.0 million in one scenario', 'A 15% deposit on the study’s early equipment subset would bring this cash forward if due before a draw. The fleet award discloses no deposit terms.'],
     ],
     chart: {
-      title: 'How much cash would an early fleet deposit require?',
       basis: 'Four hypothetical rates applied to 13 trucks and two shovels modeled at US$113.1 million in the September study.',
-      rate: 'Deposit',
-      cash: 'Upfront cash (US$ millions)',
-      note: 'The 0% row is the study’s financing assumption. The other rows illustrate cash due before an eligible draw. Actual award terms are undisclosed. Financing charges, spares and service are excluded.',
-      source: 'Source: HDQ calculations using Troilus’s September 2026 technical report, §21.1.4.1 and Tables 21-5 and 21-6.',
+      note: 'The 0% rate is the study’s financing assumption. The other rates illustrate cash due before an eligible draw. Actual award terms are undisclosed. Financing charges, spares and service are excluded.',
     },
     beforeChart: `
       <h2>What Troilus has already paid</h2>
@@ -87,12 +83,8 @@ const COPY = {
       ['17,0 M$ US dans un scénario', 'Un acompte de 15 % sur le matériel prévu au début du projet avancerait ce débours s’il était dû avant un tirage. Les modalités d’acompte du marché restent inconnues.'],
     ],
     chart: {
-      title: 'Combien faudrait-il avancer pour un acompte sur la flotte?',
       basis: 'Quatre taux hypothétiques appliqués à 113,1 M$ US de matériel dans l’étude de septembre, soit 13 camions et deux pelles.',
-      rate: 'Acompte',
-      cash: 'Débours (M$ US)',
       note: 'Le taux de 0 % correspond à l’hypothèse de financement de l’étude. Les autres taux illustrent les débours avant un tirage admissible. Les modalités du marché restent inconnues. Les frais de financement, les pièces et le service sont exclus.',
-      source: 'Source : Calculs de HDQ à partir du rapport technique de Troilus de septembre 2026, section 21.1.4.1 et tableaux 21-5 et 21-6.',
     },
     beforeChart: `
       <h2>Ce que Troilus a déjà versé</h2>
@@ -133,23 +125,9 @@ export const TROILUS_CSS = `
 .article-wrap--troilus .article-body h2:first-child { margin-top: 0; }
 .article-wrap--troilus .article-body a { color: var(--navy-700); text-decoration: underline; text-underline-offset: .15em; }
 .article-wrap--troilus .hdq-chart { margin: 23px 0 10px; }
-.troilus-chart { padding: 16px; border: 1px solid var(--n200); background: #fff; }
-.article-wrap--troilus .article-body .troilus-chart h3 { margin: 0 0 6px; font: 750 1.25rem/1.24 'Bricolage Grotesque', sans-serif; }
-.article-wrap--troilus .article-body .troilus-chart p { margin: 0 0 12px; font-size: .875rem; line-height: 1.48; }
-.troilus-chart table { width: 100%; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
-.troilus-chart th { text-align: left; font-weight: 700; }
-.troilus-chart thead th:last-child { text-align: right; }
-.troilus-chart th[scope="row"] { width: 3rem; white-space: nowrap; }
-.troilus-plot { padding: 5px 6px; }
-.troilus-track { position: relative; height: 1.75rem; border-left: 1px solid var(--n300); }
-.troilus-bar { position: absolute; top: 50%; height: 2px; background: var(--navy-700); }
-.troilus-bar::after { content: ''; position: absolute; right: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--navy-700); }
-.troilus-cash { width: 3rem; text-align: right; font-weight: 700; }
-.troilus-cash--focus span { display: inline-block; padding: 0 6px; border-radius: 12px; background: #e8a825; color: #17263b; }
-.troilus-axis { position: relative; height: 1.4rem; border-top: 1px solid var(--n300); color: var(--n700); }
-.troilus-axis span { position: absolute; top: 2px; transform: translateX(-50%); }
-.troilus-chart figcaption { margin-top: 12px; color: var(--n700); }
-.article-wrap--troilus .article-body .troilus-chart .troilus-source { margin: 0; color: var(--n700); }
+.article-wrap--troilus .hdq-chart > div { box-sizing: border-box; max-width: 100%; }
+.article-wrap--troilus .hdq-chart svg[viewBox] { max-width: 100%; min-width: 0; height: auto; }
+.article-wrap--troilus .article-body .troilus-chart-context { font-size: .875rem; color: var(--n700); }
 .troilus-advantage { margin: 34px 0 0; border-top: 2px solid var(--gold-400); padding: 16px 0 0; scroll-margin-top: 100px; }
 .article-wrap--troilus .troilus-advantage h2 { margin-top: 0; }
 .troilus-revision { border-top: 1px solid var(--n200); padding-top: 12px; margin: 26px 0 0; color: var(--n600); font-size: .8125rem; line-height: 1.55; }
@@ -174,7 +152,6 @@ export const TROILUS_CSS = `
   .article-wrap--troilus .article-byline { font-size: .8125rem; margin-bottom: 24px; }
   .troilus-advisory-link { margin-left: 0; flex-basis: 100%; padding-top: 3px; }
   .article-wrap--troilus .article-body h2 { font-size: 1.3rem; }
-  .troilus-chart { padding: 12px; }
 }
 `;
 
@@ -191,43 +168,27 @@ function renderIntelligence(copy, inline) {
 </section>`;
 }
 
-function renderDepositChart(body, copy, lang) {
-  // Read the original localized chart's published data. The source and English
-  // chart extraction remain in their existing database fields.
-  const source = body.match(/var scenarios = \[([\s\S]*?)\];/)?.[1] || '';
-  const values = [...source.matchAll(/\{rate:(\d+), value:(\d+(?:\.\d+)?)\}/g)]
-    .map(([, rate, value]) => ({ rate: Number(rate), value: Number(value) }));
-  if (values.map(row => row.rate).join(',') !== '0,5,10,15' || values.some(row => row.value > 20)) return null;
+function storedDepositChart(body) {
+  const wrapper = '<div class="hdq-chart">';
+  const start = body.indexOf(wrapper);
+  if (start === -1) return null;
 
-  const format = new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  const ticks = [0, 5, 10, 15, 20];
-  return `
-<figure class="hdq-chart troilus-chart" aria-labelledby="troilus-chart-title" aria-describedby="troilus-chart-basis troilus-chart-note">
-  <h3 id="troilus-chart-title">${escHtml(copy.title)}</h3>
-  <p id="troilus-chart-basis">${escHtml(copy.basis)}</p>
-  <table aria-labelledby="troilus-chart-title">
-    <thead><tr><th scope="col">${escHtml(copy.rate)}</th><th scope="col" colspan="2">${escHtml(copy.cash)}</th></tr></thead>
-    <tbody>
-      ${values.map(({ rate, value }) => `
-        <tr><th scope="row">${rate}${lang === 'fr' ? '&nbsp;' : ''}%</th>
-          <td class="troilus-plot" aria-hidden="true"><div class="troilus-track"><span class="troilus-bar" style="width:${value / 20 * 100}%"></span></div></td>
-          <td class="troilus-cash${rate === 15 ? ' troilus-cash--focus' : ''}" data-value="${value}"><span>${format.format(value)}</span></td>
-        </tr>`).join('')}
-    </tbody>
-    <tfoot aria-hidden="true"><tr><td></td><td class="troilus-plot"><div class="troilus-axis">${ticks.map(tick => `<span style="left:${tick / 20 * 100}%">${tick}</span>`).join('')}</div></td><td></td></tr></tfoot>
-  </table>
-  <figcaption>
-    <p id="troilus-chart-note">${escHtml(copy.note)}</p>
-    <p class="troilus-source">${escHtml(copy.source)}</p>
-  </figcaption>
-</figure>`;
+  // Keep the stored wrapper and its chart script intact, as in the Chart Archive.
+  const divTags = /<div\b[^>]*>|<\/div>/g;
+  divTags.lastIndex = start + wrapper.length;
+  let depth = 1;
+  for (let tag; (tag = divTags.exec(body));) {
+    depth += tag[0] === '</div>' ? -1 : 1;
+    if (depth === 0) return body.slice(start, divTags.lastIndex);
+  }
+  return null;
 }
 
 export function renderTroilusPresentation(article, lang, date) {
   if (!date) return null;
 
   const copy = COPY[lang];
-  const chart = renderDepositChart(article.body_html || '', copy.chart, lang);
+  const chart = storedDepositChart(article.body_html || '');
   if (!chart) return null;
   const fr = lang === 'fr';
   return {
@@ -253,6 +214,7 @@ export function renderTroilusPresentation(article, lang, date) {
       <div class="article-body">
         ${copy.beforeChart}
         ${chart}
+        <p class="troilus-chart-context">${escHtml(copy.chart.basis)} ${escHtml(copy.chart.note)}</p>
         ${copy.afterChart}
         <section class="troilus-advantage" id="advisory-advantage" aria-labelledby="advisory-title" tabindex="-1">
           <h2 id="advisory-title">${escHtml(copy.advisory)}</h2>
