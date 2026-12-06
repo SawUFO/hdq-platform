@@ -146,7 +146,8 @@ export const TROILUS_CSS = `
 .troilus-bar::after { content: ''; position: absolute; right: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--navy-700); }
 .troilus-cash { width: 3rem; text-align: right; font-weight: 700; }
 .troilus-cash--focus span { display: inline-block; padding: 0 6px; border-radius: 12px; background: #e8a825; color: #17263b; }
-.troilus-axis { display: flex; justify-content: space-between; border-top: 1px solid var(--n300); padding-top: 2px; color: var(--n700); }
+.troilus-axis { position: relative; height: 1.4rem; border-top: 1px solid var(--n300); color: var(--n700); }
+.troilus-axis span { position: absolute; top: 2px; transform: translateX(-50%); }
 .troilus-chart figcaption { margin-top: 12px; color: var(--n700); }
 .article-wrap--troilus .article-body .troilus-chart .troilus-source { margin: 0; color: var(--n700); }
 .troilus-advantage { margin: 34px 0 0; border-top: 2px solid var(--gold-400); padding: 16px 0 0; scroll-margin-top: 100px; }
@@ -213,7 +214,7 @@ function renderDepositChart(body, copy, lang) {
           <td class="troilus-cash${rate === 15 ? ' troilus-cash--focus' : ''}" data-value="${value}"><span>${format.format(value)}</span></td>
         </tr>`).join('')}
     </tbody>
-    <tfoot aria-hidden="true"><tr><td></td><td class="troilus-plot"><div class="troilus-axis">${ticks.map(tick => `<span>${tick}</span>`).join('')}</div></td><td></td></tr></tfoot>
+    <tfoot aria-hidden="true"><tr><td></td><td class="troilus-plot"><div class="troilus-axis">${ticks.map(tick => `<span style="left:${tick / 20 * 100}%">${tick}</span>`).join('')}</div></td><td></td></tr></tfoot>
   </table>
   <figcaption>
     <p id="troilus-chart-note">${escHtml(copy.note)}</p>
