@@ -5,7 +5,7 @@ import { deskDisplay, deskByline, deskHref as deskNavPath, articleToggleHref } f
 import { pageShell, escHtml, fmtDate, DESK_DISPLAY, DESK_CAT_CLASS, DESK_BYLINE, articleUrl, jsonKeyNumbers, htmlResponse, getArticleIssueNo } from '../shell.js';
 import { membershipFooterBand } from './news.js';
 import advisorContract from '../advisor-presentation.cjs';
-import { ADVISOR_CSS, advisorAdvantage, advisorChartScript, advisorIntelligence, advisorJump } from './advisor-presentation.js';
+import { ADVISOR_CSS, advisorAdvantage, advisorIntelligence, advisorJump } from './advisor-presentation.js';
 
 const ARTICLE_CSS = `
 /* ── Article layout ─────────────────────────────────────────────────────── */
@@ -318,7 +318,7 @@ ${membershipFooterBand(lang)}`;
     section: deskDisplay(article.desk, lang),
     extraHead: articleSchemaTag(article, lang),
     extraStyle: ARTICLE_CSS + lockedOverlayCSS + (advisor ? ADVISOR_CSS : ''),
-    extraScript: advisor ? advisorChartScript(lang) : authed ? articleScripts(article, lang) : '',
+    extraScript: !advisor && authed ? articleScripts(article, lang) : '',
     bodyClass: authed ? '' : 'overlay-active',
     lang,
     // Renders only when a counterpart row exists — French build brief §6.

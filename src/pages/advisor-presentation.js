@@ -4,14 +4,10 @@ const labels = {
   en: {
     intelligence: 'The Intelligence',
     advantage: 'Your Advisory Advantage',
-    chart: 'Chart',
-    scroll: 'Scroll to read the full chart.',
   },
   fr: {
     intelligence: 'L’intelligence',
     advantage: 'Votre avantage-conseil',
-    chart: 'Graphique',
-    scroll: 'Faites défiler pour lire le graphique en entier.',
   },
 };
 
@@ -57,10 +53,8 @@ export const ADVISOR_CSS = `
 .article-wrap--advisor .advisor-advantage { margin-top:34px; border-top:2px solid var(--gold-400); padding-top:16px; scroll-margin-top:100px; }
 .article-wrap--advisor .hdq-chart { margin:24px 0 10px; }
 .article-wrap--advisor .hdq-chart + p[style*="font-size:11px"] { font-size:.875rem !important; }
-.article-wrap--advisor .advisor-chart-note { margin:0; padding:6px 0 2px; font-size:.875rem; line-height:1.4; color:var(--n700); }
-.article-wrap--advisor .advisor-chart-viewport { max-width:100%; overflow-x:auto; }
-.article-wrap--advisor .advisor-chart-viewport:focus-visible { outline:2px solid var(--navy-700); outline-offset:-2px; }
-.article-wrap--advisor .advisor-chart-note[hidden] { display:none; }
+.article-wrap--advisor .hdq-chart > div { box-sizing:border-box; max-width:100%; }
+.article-wrap--advisor .hdq-chart svg[viewBox] { max-width:100% !important; min-width:0 !important; height:auto !important; }
 @media (max-width:900px) {
   .article-wrap--advisor .article-hero { aspect-ratio:120/65; }
   .article-wrap--advisor .sidebar-sticky { position:static; }
@@ -78,48 +72,3 @@ export const ADVISOR_CSS = `
   .article-wrap--advisor .article-byline .advisor-jump { flex-basis:100%; margin-inline-start:0; }
 }
 `;
-
-export function advisorChartScript(lang) {
-  return `
-<script>
-document.addEventListener('DOMContentLoaded', function () {
-  const labels = ${JSON.stringify({ region: labels[lang].chart, hint: labels[lang].scroll })};
-  for (const svg of document.querySelectorAll('.article-wrap--advisor .hdq-chart svg')) {
-    const width = svg.viewBox.baseVal.width;
-    if (!width) continue;
-    const sizes = [...svg.querySelectorAll('text')].map(label => parseFloat(getComputedStyle(label).fontSize));
-    const smallest = Math.min(...sizes.filter(size => Number.isFinite(size) && size > 0));
-    if (!Number.isFinite(smallest)) continue;
-    const minimum = Math.ceil(width * Math.max(1, 13 / smallest));
-    const parent = svg.parentElement;
-    const frame = document.createElement('div');
-    frame.className = 'advisor-chart-viewport';
-    const hint = document.createElement('p');
-    hint.className = 'advisor-chart-note';
-    hint.textContent = labels.hint;
-    hint.hidden = true;
-    parent.insertBefore(hint, svg);
-    parent.insertBefore(frame, svg);
-    frame.append(svg);
-    const title = svg.querySelector('title')?.textContent;
-    function fit() {
-      const scrollable = window.matchMedia('(max-width:900px)').matches && frame.clientWidth + 1 < minimum;
-      svg.style.minWidth = scrollable ? minimum + 'px' : '';
-      hint.hidden = !scrollable;
-      if (scrollable) {
-        frame.tabIndex = 0;
-        frame.setAttribute('role', 'region');
-        frame.setAttribute('aria-label', title || labels.region);
-      } else {
-        frame.removeAttribute('tabindex');
-        frame.removeAttribute('role');
-        frame.removeAttribute('aria-label');
-      }
-    }
-    fit();
-    if ('ResizeObserver' in window) new ResizeObserver(fit).observe(frame);
-    else window.addEventListener('resize', fit);
-  }
-});
-</script>`;
-}
