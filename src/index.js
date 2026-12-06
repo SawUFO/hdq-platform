@@ -1,3 +1,4 @@
+import { sourceReferencePage } from './pages/source-reference.js';
 /**
  * HDQ Platform — Cloudflare Worker
  * Routes all dynamic page requests and serves static assets.
@@ -260,6 +261,10 @@ export default {
     const path = url.pathname.replace(/\/$/, '') || '/';
 
     try {
+      const source = path.match(/^\/(fr\/)?sources\/([a-f0-9]{32})$/);
+      if (source && (request.method === 'GET' || request.method === 'HEAD')) {
+        return await sourceReferencePage(env, source[2], source[1] ? 'fr' : 'en');
+      }
 
       // ── Language branch ───────────────────────────────────────────────────
       // The only structural addition to this router. Paths beginning /fr are

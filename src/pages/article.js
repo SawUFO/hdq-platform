@@ -1,3 +1,4 @@
+import { sourceLinkedBody } from './source-reference.js';
 import { lockedNoticeHtml } from '../site-copy.js';
 import { PUBLIC_MODE, CONTENT_OPENED } from '../config.js';
 import { FR_UI, FR_ARTICLE, FR_LOCK, FR_STATIC, FR_SITE, FR_ROUTES } from '../fr-strings.js';
@@ -163,6 +164,7 @@ export async function renderArticle(env, slug, authed = true) {
   if (!article) return new Response(null, { status: 302, headers: { Location: fr ? '/fr' : '/news' } });
 
   const issueNo = await getArticleIssueNo(env, article.published_at);
+  const reporting = authed && PUBLIC_MODE ? await sourceLinkedBody(article, env) : article.body_html;
 
   const related = await env.DB.prepare(`
     SELECT * FROM articles
@@ -273,7 +275,7 @@ ${lockedOverlay}
         ${advisorJump(lang)}` : ''}
       </div>
       ${advisor ? advisorIntelligence(keyNumbers, lang, 'inline') : authed ? briefHtml : ''}
-      <div class="article-body">${authed ? (article.body_html || '') : ''}</div>
+      <div class="article-body">${authed ? (reporting || '') : ''}</div>
       ${advisor ? advisorAdvantage(article.respond_html, lang) : ''}${authed && article.sources_text ? `
       <div class="sources-box">
         <div class="sources-label">${fr ? FR_UI.sources : 'Sources'}</div>
