@@ -4,6 +4,8 @@ import { FR_UI, FR_ARTICLE, FR_LOCK, FR_STATIC, FR_SITE, FR_ROUTES } from '../fr
 import { deskDisplay, deskByline, deskHref as deskNavPath, articleToggleHref } from '../shell.js';
 import { pageShell, escHtml, fmtDate, DESK_DISPLAY, DESK_CAT_CLASS, DESK_BYLINE, articleUrl, jsonKeyNumbers, htmlResponse, getArticleIssueNo } from '../shell.js';
 import { membershipFooterBand } from './news.js';
+import advisorContract from '../advisor-presentation.cjs';
+import { ADVISOR_CSS, advisorAdvantage, advisorChartScript, advisorIntelligence, advisorJump } from './advisor-presentation.js';
 
 const ARTICLE_CSS = `
 /* ── Article layout ─────────────────────────────────────────────────────── */
@@ -171,6 +173,7 @@ export async function renderArticle(env, slug, authed = true) {
   `).bind(article.published_at, slug).all();
 
   const keyNumbers = jsonKeyNumbers(article.key_numbers);
+  const advisor = authed && advisorContract.isAdvisorArticle(article);
   const caption = article.hero_caption || 'Photo: iStock.';
 
   const heroHtml = `
@@ -247,26 +250,31 @@ export async function renderArticle(env, slug, authed = true) {
   </div>
 </div>` : '';
 
+  const titleHtml = `<h1 class="article-headline" id="article-headline">${escHtml(article.title)}</h1>`;
   const body = `
 ${lockedOverlay}
 <main>
-  <div class="article-wrap">
-    <article aria-labelledby="article-headline">
+  <div class="article-wrap${advisor ? ' article-wrap--advisor' : ''}">
+    <article aria-labelledby="article-headline">${advisor ? `
+      ${titleHtml}
+      ${heroHtml}
+      <div class="advisor-opening">${article.brief_html}</div>` : `
       ${heroHtml}
       <div class="article-kicker">
         <a href="${deskHref}" class="cat-tag ${escHtml(DESK_CAT_CLASS[article.desk] || '')}" style="display:inline-flex;">${escHtml(deskDisplay(article.desk, lang))}</a>
       </div>
-      <h1 class="article-headline" id="article-headline">${escHtml(article.title)}</h1>
+      ${titleHtml}`}
       <div class="article-byline">
         <span>${fmtDate(article.published_at, lang)}</span>
         <span class="meta-dot"></span>
         <span>${fr ? FR_UI.readTime(article.read_time) : `${article.read_time} min`}</span>
         <span class="meta-dot"></span>
-        <span>${escHtml(deskByline(article.desk, lang) || (fr ? FR_ARTICLE.editorial : 'HDQ Editorial'))}</span>
+        <span>${escHtml(deskByline(article.desk, lang) || (fr ? FR_ARTICLE.editorial : 'HDQ Editorial'))}</span>${advisor ? `
+        ${advisorJump(lang)}` : ''}
       </div>
-      ${authed ? briefHtml : ''}
+      ${advisor ? advisorIntelligence(keyNumbers, lang, 'inline') : authed ? briefHtml : ''}
       <div class="article-body">${authed ? (article.body_html || '') : ''}</div>
-      ${authed && article.sources_text ? `
+      ${advisor ? advisorAdvantage(article.respond_html, lang) : ''}${authed && article.sources_text ? `
       <div class="sources-box">
         <div class="sources-label">${fr ? FR_UI.sources : 'Sources'}</div>
         <p class="sources-text">${escHtml(article.sources_text)}</p>
@@ -275,15 +283,15 @@ ${lockedOverlay}
       <div class="edu-disclaimer">
         <strong>${fr ? FR_ARTICLE.sidebarStrong : 'Educational content only.'}</strong> ${fr ? FR_ARTICLE.eduBody : 'This article is published for informational and professional development purposes. It does not constitute investment advice, financial planning advice, or a recommendation to buy or sell any security. Canadian advisors should apply their own professional judgment.'} <a href="${fr ? FR_STATIC.legal : '/hdq-legal'}" style="color:var(--navy-700);text-decoration:underline;">${fr ? FR_ARTICLE.fullDisclaimer : 'Full disclaimer'}</a>.
       </div>
-      <div class="share-row">
-        <button class="btn-share" onclick="copyLink()">${fr ? FR_ARTICLE.copyLink : 'Copy link'}</button>
-        <a href="mailto:?subject=${encodeURIComponent('HDQ: ' + article.title)}&body=${encodeURIComponent('Thought you\'d find this useful: https://hdq.ca/' + article.slug)}" class="btn-share">${fr ? FR_ARTICLE.email : 'Email'}</a>
+      <div class="share-row">${advisor ? '' : `
+        <button class="btn-share" onclick="copyLink()">${fr ? FR_ARTICLE.copyLink : 'Copy link'}</button>`}
+        <a href="mailto:?subject=${encodeURIComponent('HDQ: ' + article.title)}&body=${encodeURIComponent(advisor ? 'https://hdq.ca' + articleUrl(article, lang) : 'Thought you\'d find this useful: https://hdq.ca/' + article.slug)}" class="btn-share">${fr ? FR_ARTICLE.email : 'Email'}</a>
       </div>
-      ${toolkitHtml}` : ''}
+      ${advisor ? '' : toolkitHtml}` : ''}
     </article>
     <aside>
       <div class="sidebar-sticky">
-        ${keyNumbersHtml}
+        ${advisor ? advisorIntelligence(keyNumbers, lang, 'rail') : keyNumbersHtml}
         ${relatedHtml}
         <div class="sidebar-legal">
           <strong>${fr ? FR_ARTICLE.sidebarStrong : 'Educational content only.'}</strong> ${fr ? FR_ARTICLE.sidebarBody : 'Editorial published for the professional development of Canadian financial advisors. Not investment advice.'} <a href="${fr ? FR_STATIC.legal : '/hdq-legal'}" style="color:var(--navy-700);">${fr ? FR_ARTICLE.fullDisclaimer : 'Full disclaimer'}</a>.
@@ -309,8 +317,8 @@ ${membershipFooterBand(lang)}`;
     publishedTime: article.published_at,
     section: deskDisplay(article.desk, lang),
     extraHead: articleSchemaTag(article, lang),
-    extraStyle: ARTICLE_CSS + lockedOverlayCSS,
-    extraScript: authed ? articleScripts(article, lang) : '',
+    extraStyle: ARTICLE_CSS + lockedOverlayCSS + (advisor ? ADVISOR_CSS : ''),
+    extraScript: advisor ? advisorChartScript(lang) : authed ? articleScripts(article, lang) : '',
     bodyClass: authed ? '' : 'overlay-active',
     lang,
     // Renders only when a counterpart row exists — French build brief §6.

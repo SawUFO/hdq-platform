@@ -29,6 +29,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { MARKER, FIRST_DATE, MORNING_DESKS, isAdvisorArticle } = require("../src/advisor-presentation.cjs");
 
 const ROOT = __dirname;
 const FOLDERS = { en: "daily", fr: "daily-fr" };
@@ -98,6 +99,46 @@ function torontoNow(date = new Date()) {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`;
 }
 
+function validateAdvisorEdition(rows, edition, filename, errors) {
+  const marked = rows.filter(row => row.body_html?.includes(MARKER));
+  if (!marked.length) return;
+
+  const date = marked[0].published_at?.slice(0, 10);
+  if (marked.length !== rows.length || rows.map(row => row.desk).join(",") !== MORNING_DESKS.join(",")
+      || marked.some(row => row.published_at?.slice(0, 10) !== date)) {
+    errors.push(`${filename}: advisor-v1 requires one complete marked Morning Edition in desk order.`);
+  }
+  if (new Set(rows.map(row => row.slug)).size !== rows.length) {
+    errors.push(`${filename}: a marked Morning Edition requires five distinct slugs.`);
+  }
+  if (edition === "fr" && new Set(rows.map(row => row.en_slug).filter(Boolean)).size !== rows.length) {
+    errors.push(`${filename}: a marked French edition requires one distinct English twin per desk.`);
+  }
+
+  for (const row of marked) {
+    const where = `${filename} [${row.slug}]`;
+    if (!isAdvisorArticle(row)) errors.push(`${where}: advisor-v1 requires a Morning article dated ${FIRST_DATE} or later and the marker on its first line.`);
+    const lead = row.brief_html?.trim().match(/^<p(?:\s[^>]*)?>([\s\S]+)<\/p>$/i)?.[1];
+    if (!lead || /<\/?p\b/i.test(lead) || !lead.replace(/<[^>]*>/g, "").trim()) {
+      errors.push(`${where}: advisor-v1 brief_html must contain a single nonempty opening paragraph.`);
+    }
+    if (!row.respond_html?.replace(/<[^>]*>/g, "").trim() || /^null$/i.test(row.respond_html.trim())) {
+      errors.push(`${where}: advisor-v1 requires final Your Advisory Advantage in respond_html.`);
+    }
+    if (row.prospect_html?.trim() && !/^null$/i.test(row.prospect_html.trim())) {
+      errors.push(`${where}: advisor-v1 leaves prospect_html empty.`);
+    }
+    let findings;
+    try { findings = JSON.parse(row.key_numbers); } catch { /* reported below */ }
+    if (!Array.isArray(findings) || findings.some(f => typeof f?.value !== "string" || !f.value.trim() || typeof f.label !== "string" || !f.label.trim())) {
+      errors.push(`${where}: advisor-v1 key_numbers must be a JSON array of nonempty value and label pairs.`);
+    }
+    if (!row.body_html.includes('<div class="hdq-chart">')) {
+      errors.push(`${where}: advisor-v1 requires the existing HDQ chart wrapper in body_html.`);
+    }
+  }
+}
+
 function validate(edition, filename, opts = {}) {
   const errors = [], warnings = [];
   const folder = FOLDERS[edition];
@@ -163,22 +204,26 @@ function validate(edition, filename, opts = {}) {
     }
   }
 
+  validateAdvisorEdition(rows, edition, filename, errors);
+
   // Cross-file checks.
   const dir = path.join(ROOT, folder);
   const others = fs.readdirSync(dir).filter((f) => f.endsWith(".sql") && f !== filename);
   const bySlug = new Map();
-  const enSlugs = new Set();
+  const enSlugs = new Map();
   const scan = (d, files, into) => {
     for (const f of files) {
       try {
-        for (const r of parseArticles(fs.readFileSync(path.join(d, f), "utf8"))) into(r.slug, f);
+        for (const r of parseArticles(fs.readFileSync(path.join(d, f), "utf8"))) into(r.slug, f, r);
       } catch { /* a legacy file we cannot parse is not this file's problem */ }
     }
   };
   scan(dir, others, (slug, f) => { if (!bySlug.has(slug)) bySlug.set(slug, f); });
   if (edition === "fr") {
     const enDir = path.join(ROOT, FOLDERS.en);
-    scan(enDir, fs.readdirSync(enDir).filter((f) => f.endsWith(".sql")), (slug) => enSlugs.add(slug));
+    scan(enDir, fs.readdirSync(enDir).filter((f) => f.endsWith(".sql")), (slug, _file, row) => {
+      if (!enSlugs.has(slug) || isAdvisorArticle(row)) enSlugs.set(slug, row);
+    });
   }
   for (const r of rows) {
     if (bySlug.has(r.slug)) {
@@ -186,6 +231,14 @@ function validate(edition, filename, opts = {}) {
     }
     if (edition === "fr" && r.en_slug && !enSlugs.has(r.en_slug)) {
       errors.push(`${filename} [${r.slug}]: en_slug "${r.en_slug}" is not defined in any scripts/daily/ file.`);
+    }
+    if (edition === "fr" && r.en_slug && enSlugs.has(r.en_slug)) {
+      const en = enSlugs.get(r.en_slug);
+      if ((isAdvisorArticle(en) || isAdvisorArticle(r))
+          && (!isAdvisorArticle(en) || !isAdvisorArticle(r) || en.desk !== r.desk
+              || en.published_at !== r.published_at || en.hero_image !== r.hero_image)) {
+        errors.push(`${filename} [${r.slug}]: advisor-v1 English and French twins must share the presentation, desk, publication timestamp and photograph.`);
+      }
     }
   }
   return { errors, warnings, count: rows.length };
