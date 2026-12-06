@@ -10,6 +10,7 @@
  */
 
 import { CONTENT_OPENED } from '../config.js';
+import { troilusRevisionDate } from './troilus-presentation.js';
 
 const ORIGIN = 'https://hdq.ca';
 
@@ -89,7 +90,7 @@ export async function renderSitemap(env) {
 
   const articleEntries = articles.map(a => `  <url>
     <loc>${ORIGIN}/${escXml(a.slug)}</loc>
-    <lastmod>${lastmodFrom(a.published_at)}</lastmod>
+    <lastmod>${troilusRevisionDate(a.slug, 'en') || lastmodFrom(a.published_at)}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>`).join('\n');

@@ -353,7 +353,7 @@ document.addEventListener('DOMContentLoaded',function(){
 </script>`;
 }
 
-export function articleSchemaTag(article, lang = 'en') {
+export function articleSchemaTag(article, lang = 'en', revisionDate = null) {
   const fr = lang === 'fr';
   const url = `https://hdq.ca/${fr ? 'fr/' : ''}${article.slug}`;
   const deskName = deskByline(article.desk, lang) || (fr ? FR_ARTICLE.editorial : 'HDQ Editorial');
@@ -377,9 +377,9 @@ export function articleSchemaTag(article, lang = 'en') {
     // The page genuinely changed on the open date: the body went from withheld
     // to served and the markup gained structured data. Kept in step with the
     // sitemap lastmod through the same constant so the two can never disagree.
-    "dateModified": (String(article.published_at || '').slice(0, 10) >= CONTENT_OPENED)
+    "dateModified": revisionDate || ((String(article.published_at || '').slice(0, 10) >= CONTENT_OPENED)
       ? article.published_at
-      : CONTENT_OPENED,
+      : CONTENT_OPENED),
     "inLanguage": fr ? FR_SITE.htmlLang : "en-CA",
     "articleSection": deskDisplay(article.desk, lang),
     ...(article.hero_image ? { "image": { "@type": "ImageObject", "url": `https://assets.hdq.ca/${article.hero_image}` } } : {}),

@@ -4,6 +4,7 @@ import { FR_UI, FR_ARTICLE, FR_LOCK, FR_STATIC, FR_DESK_DISPLAY } from '../fr-st
 import { deskDisplay, articleToggleHref } from '../shell.js';
 import { membershipFooterBand } from './news.js';
 import { articleSchemaTag } from './article.js';
+import { renderTroilusPresentation, troilusRevisionDate, TROILUS_CSS } from './troilus-presentation.js';
 
 const LOCKED_OVERLAY_CSS = `
 .hdq-locked-overlay { position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(11,26,48,0.72);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px); }
@@ -100,6 +101,8 @@ export async function renderWeekend(env, slug, authed = true) {
   if (!article) return new Response(null, { status: 302, headers: { Location: fr ? '/fr' : '/news' } });
 
   const isMonth = article.article_type === 'month';
+  const revisionDate = troilusRevisionDate(slug, lang);
+  const troilus = authed && !isMonth ? renderTroilusPresentation(article, lang, revisionDate) : null;
   const label = fr ? (isMonth ? FR_DESK_DISPLAY.month : FR_DESK_DISPLAY.weekend)
                    : (isMonth ? 'Month at a Glance' : 'Weekend Edition');
   const catClass = isMonth ? 'cat-month' : 'cat-weekend';
@@ -177,7 +180,7 @@ export async function renderWeekend(env, slug, authed = true) {
 </aside>` : `
 <aside>
   <div class="sidebar-sticky">
-    ${weekendKnHtml}
+    ${troilus?.intelligence || weekendKnHtml}
     ${weekDesksHtml}
     <div class="sidebar-legal">
       <strong>${fr ? FR_ARTICLE.eduStrong : 'Educational content only.'}</strong> ${fr ? FR_ARTICLE.sidebarBodyAlt : 'HDQ is written for Canadian financial advisors. Not investment advice.'}
@@ -200,8 +203,8 @@ export async function renderWeekend(env, slug, authed = true) {
   const body = `
 ${lockedOverlay}
 <main>
-  <div class="article-wrap" style="max-width:1200px;margin:0 auto;padding:48px 24px 80px;">
-    <article>
+  <div class="article-wrap${troilus ? ' article-wrap--troilus' : ''}" style="max-width:1200px;margin:0 auto;padding:48px 24px 80px;">
+    <article>${troilus?.articleHtml || `
       <div class="article-hero">
         <img src="https://assets.hdq.ca/${escHtml(article.hero_image)}" alt="${escHtml(article.title)}" loading="eager">
       </div>
@@ -219,10 +222,10 @@ ${lockedOverlay}
       </div>
       ${isMonth && authed ? '<div id="hdq-toc-mobile-slot" class="month-toc-mobile-slot"></div>' : ''}
       ${authed ? briefHtml : ''}
-      <div class="article-body">${authed ? (article.body_html || '') : ''}</div>
+      <div class="article-body">${authed ? (article.body_html || '') : ''}</div>`}
       ${authed ? `
-      <div class="share-row">
-        <button class="btn-share" onclick="navigator.clipboard.writeText(window.location.href).then(()=>alert('${fr ? FR_ARTICLE.linkCopied : 'Link copied.'}'))">${fr ? FR_ARTICLE.copyLink : 'Copy Link'}</button>
+      <div class="share-row">${troilus ? '' : `
+        <button class="btn-share" onclick="navigator.clipboard.writeText(window.location.href).then(()=>alert('${fr ? FR_ARTICLE.linkCopied : 'Link copied.'}'))">${fr ? FR_ARTICLE.copyLink : 'Copy Link'}</button>`}
         <a href="mailto:?subject=${encodeURIComponent('HDQ ' + label + ': ' + article.title)}&body=${encodeURIComponent(`https://hdq.ca/${fr ? 'fr/' : ''}${article.slug}`)}" class="btn-share">${fr ? FR_ARTICLE.email : 'Email'}</a>
       </div>` : ''}
     </article>
@@ -244,8 +247,8 @@ ${membershipFooterBand(lang)}`;
     ogImage: article.hero_image ? `https://assets.hdq.ca/${article.hero_image}` : '',
     publishedTime: article.published_at,
     section: deskDisplay(article.desk, lang),
-    extraHead: articleSchemaTag(article, lang),
-    extraStyle: ARTICLE_CSS + LOCKED_OVERLAY_CSS + (isMonth ? MONTH_CSS : ''),
+    extraHead: articleSchemaTag(article, lang, troilus ? revisionDate : null),
+    extraStyle: ARTICLE_CSS + LOCKED_OVERLAY_CSS + (isMonth ? MONTH_CSS : '') + (troilus ? TROILUS_CSS : ''),
     extraScript: (authed && isMonth) ? monthScript() : '',
     bodyClass: authed ? '' : 'overlay-active',
     lang,
