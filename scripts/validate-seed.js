@@ -104,26 +104,31 @@ function validateAdvisorEdition(rows, edition, filename, errors) {
   if (!marked.length) return;
 
   const date = marked[0].published_at?.slice(0, 10);
-  if (marked.length !== rows.length || rows.map(row => row.desk).join(",") !== MORNING_DESKS.join(",")
-      || marked.some(row => row.published_at?.slice(0, 10) !== date)) {
-    errors.push(`${filename}: advisor-v1 requires one complete marked Morning Edition in desk order.`);
+  const morning = marked[0].article_type === "article";
+  const completeEdition = morning
+    ? rows.map(row => row.desk).join(",") === MORNING_DESKS.join(",")
+      && rows.every(row => row.article_type === "article" && row.published_at?.slice(0, 10) === date)
+    : rows.length === 1;
+  if (marked.length !== rows.length || !completeEdition) {
+    errors.push(`${filename}: advisor-v1 requires five ordered Morning desks or one Thread, Weekend or Monthly article.`);
   }
   if (new Set(rows.map(row => row.slug)).size !== rows.length) {
-    errors.push(`${filename}: a marked Morning Edition requires five distinct slugs.`);
+    errors.push(`${filename}: a marked edition requires distinct slugs.`);
   }
   if (edition === "fr" && new Set(rows.map(row => row.en_slug).filter(Boolean)).size !== rows.length) {
-    errors.push(`${filename}: a marked French edition requires one distinct English twin per desk.`);
+    errors.push(`${filename}: a marked French edition requires one distinct English twin per article.`);
   }
 
   for (const row of marked) {
     const where = `${filename} [${row.slug}]`;
-    if (!isAdvisorArticle(row)) errors.push(`${where}: advisor-v1 requires a Morning article dated ${FIRST_DATE} or later and the marker on its first line.`);
+    if (!isAdvisorArticle(row)) errors.push(`${where}: advisor-v1 requires an eligible edition dated ${FIRST_DATE} or later and the marker on its first line.`);
     const lead = row.brief_html?.trim().match(/^<p(?:\s[^>]*)?>([\s\S]+)<\/p>$/i)?.[1];
     if (!lead || /<\/?p\b/i.test(lead) || !lead.replace(/<[^>]*>/g, "").trim()) {
       errors.push(`${where}: advisor-v1 brief_html must contain a single nonempty opening paragraph.`);
     }
-    if (!row.respond_html?.replace(/<[^>]*>/g, "").trim() || /^null$/i.test(row.respond_html.trim())) {
-      errors.push(`${where}: advisor-v1 requires final Your Advisory Advantage in respond_html.`);
+    if (row.respond_html?.trim() && !/^null$/i.test(row.respond_html.trim())
+        && !row.respond_html.replace(/<[^>]*>/g, "").trim()) {
+      errors.push(`${where}: advisor-v1 respond_html must be empty or contain a substantive advisory implication.`);
     }
     if (row.prospect_html?.trim() && !/^null$/i.test(row.prospect_html.trim())) {
       errors.push(`${where}: advisor-v1 leaves prospect_html empty.`);
@@ -133,8 +138,11 @@ function validateAdvisorEdition(rows, edition, filename, errors) {
     if (!Array.isArray(findings) || findings.some(f => typeof f?.value !== "string" || !f.value.trim() || typeof f.label !== "string" || !f.label.trim())) {
       errors.push(`${where}: advisor-v1 key_numbers must be a JSON array of nonempty value and label pairs.`);
     }
-    if (!row.body_html.includes('<div class="hdq-chart">')) {
-      errors.push(`${where}: advisor-v1 requires the existing HDQ chart wrapper in body_html.`);
+    if (morning && !row.body_html.includes('<div class="hdq-chart">')) {
+      errors.push(`${where}: advisor-v1 Morning articles require the existing HDQ chart wrapper in body_html.`);
+    }
+    if (!row.body_html.slice(row.body_html.indexOf("\n") + 1).trim()) {
+      errors.push(`${where}: advisor-v1 requires investigative content in body_html.`);
     }
   }
 }
@@ -236,7 +244,7 @@ function validate(edition, filename, opts = {}) {
       const en = enSlugs.get(r.en_slug);
       if ((isAdvisorArticle(en) || isAdvisorArticle(r))
           && (!isAdvisorArticle(en) || !isAdvisorArticle(r) || en.desk !== r.desk
-              || en.published_at !== r.published_at || en.hero_image !== r.hero_image)) {
+              || en.article_type !== r.article_type || en.published_at !== r.published_at || en.hero_image !== r.hero_image)) {
         errors.push(`${filename} [${r.slug}]: advisor-v1 English and French twins must share the presentation, desk, publication timestamp and photograph.`);
       }
     }

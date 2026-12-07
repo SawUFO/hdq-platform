@@ -91,8 +91,8 @@ function bibliographicUrl(href) {
 }
 
 function listedSources(text) {
-  return (text || '').split(/\r?\n/).map(line => {
-    const match = line.match(/^(?:(.*?)\s*\|\s*)?(https?:\/\/\S+)\s*$/);
+  return (text || '').split(/\r?\n|\s+\|\s+(?=[^\n|]+https?:\/\/)/).map(line => {
+    const match = line.match(/^(?:(.*?)\s*(?:\|\s*|\s+))?(https?:\/\/\S+)\s*$/);
     const ref = match && bibliographicUrl(match[2]);
     return { line, ref, label: match?.[1]?.trim() || '', href: match?.[2] };
   });
@@ -125,6 +125,8 @@ async function citations(body, identify, listed) {
 export async function sourceLinkedArticle(article, env, interactive = false) {
   const body = article.body_html || '';
   const fallback = { body, sources: escHtml(article.sources_text || '') };
+  const opening = interactive ? article.brief_html || '' : '';
+  const advantage = interactive ? article.respond_html || '' : '';
   if (!body || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(article.published_at)
       || article.published_at < firstPublication) return fallback;
   const now = new Intl.DateTimeFormat('sv-SE', {
@@ -136,7 +138,7 @@ export async function sourceLinkedArticle(article, env, interactive = false) {
   try {
     const identify = interactive ? bibliographicUrl : documentaryUrl;
     const listed = interactive ? listedSources(article.sources_text) : [];
-    const references = await citations(body, identify, listed);
+    const references = await citations([body, opening, advantage].join('\n'), identify, listed);
     if (!references.length) return fallback;
     const fr = env.LANG === 'fr';
     const db = database(env, interactive && fr);
@@ -150,7 +152,7 @@ export async function sourceLinkedArticle(article, env, interactive = false) {
         }
       }
     }
-    const rewritten = await new HTMLRewriter().on('a[href]', {
+    const rewrite = html => new HTMLRewriter().on('a[href]', {
       element(el) {
         const doc = identify(el.getAttribute('href'));
         const reference = doc && links.get(doc.url);
@@ -163,7 +165,7 @@ export async function sourceLinkedArticle(article, env, interactive = false) {
           el.after(citationCard(reference, reference.path, fr), { html: true });
         }
       },
-    }).transform(htmlResponse(body)).text();
+    }).transform(htmlResponse(html)).text();
     const sources = interactive ? listed.map(({ line, ref, href }) => {
       const link = ref && links.get(ref.url);
       if (!link) return escHtml(line);
@@ -171,7 +173,12 @@ export async function sourceLinkedArticle(article, env, interactive = false) {
       return escHtml(line.slice(0, index)) + `<a href="${link.path}" target="_blank" rel="noopener">${escHtml(href)}</a>`
         + escHtml(line.slice(index + href.length));
     }).join('\n') : fallback.sources;
-    return { body: rewritten, sources };
+    const [rewrittenBody, rewrittenOpening, rewrittenAdvantage] = await Promise.all([
+      rewrite(body),
+      opening ? rewrite(opening) : opening,
+      advantage ? rewrite(advantage) : advantage,
+    ]);
+    return { body: rewrittenBody, opening: rewrittenOpening, advantage: rewrittenAdvantage, sources };
   } catch (error) {
     console.warn('HDQ source references unavailable', String(error).slice(0, 160));
     return fallback;

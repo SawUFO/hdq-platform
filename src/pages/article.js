@@ -158,10 +158,10 @@ const lockedOverlayCSS = `
 body.overlay-active { overflow: hidden; }
 `;
 
-export async function renderArticle(env, slug, authed = true) {
+export async function renderArticle(env, slug, authed = true, options = {}) {
   const lang = env.LANG || 'en';
   const fr = lang === 'fr';
-  const article = await env.DB.prepare(`SELECT * FROM articles WHERE slug=?`).bind(slug).first();
+  const article = options.article || await env.DB.prepare(`SELECT * FROM articles WHERE slug=?`).bind(slug).first();
   if (!article) return new Response(null, { status: 302, headers: { Location: fr ? '/fr' : '/news' } });
 
   const issueNo = await getArticleIssueNo(env, article.published_at);
@@ -169,13 +169,13 @@ export async function renderArticle(env, slug, authed = true) {
   const reporting = authed && PUBLIC_MODE ? await sourceLinkedArticle(article, env, advisor)
     : { body: article.body_html, sources: escHtml(article.sources_text || '') };
 
-  const related = await env.DB.prepare(`
+  const related = options.sidebarHtml === undefined ? await env.DB.prepare(`
     SELECT * FROM articles
     WHERE substr(published_at,1,10) = substr(?,1,10)
       AND slug != ?
       AND article_type = 'article'
-    ORDER BY desk ASC LIMIT 4
-  `).bind(article.published_at, slug).all();
+    ORDER BY desk ASC LIMIT ?
+  `).bind(article.published_at, slug, options.relatedLimit || 4).all() : null;
 
   const keyNumbers = jsonKeyNumbers(article.key_numbers);
   const caption = article.hero_caption || 'Photo: iStock.';
@@ -230,7 +230,7 @@ export async function renderArticle(env, slug, authed = true) {
   </div>`).join('')}
 </div>` : '';
 
-  const relatedHtml = (related.results || []).length ? `
+  const relatedHtml = options.sidebarHtml ?? ((related.results || []).length ? `
 <div class="related-box">
   <div class="related-label">${fr ? FR_UI.alsoToday : 'Also Today'}</div>
   ${(related.results || []).map(r => `
@@ -238,7 +238,7 @@ export async function renderArticle(env, slug, authed = true) {
     <div class="related-item-tag" style="color:${deskColour(r.desk)};">${escHtml(deskDisplay(r.desk, lang))}</div>
     <div class="related-item-title">${escHtml(r.title)}</div>
   </a>`).join('')}
-</div>` : '';
+</div>` : '');
 
   const deskHref = deskNavPath(article.desk, lang);
 
@@ -262,7 +262,7 @@ ${lockedOverlay}
     <article aria-labelledby="article-headline">${advisor ? `
       ${titleHtml}
       ${heroHtml}
-      <div class="advisor-opening">${article.brief_html}</div>` : `
+      <div class="advisor-opening">${reporting.opening ?? article.brief_html}</div>` : `
       ${heroHtml}
       <div class="article-kicker">
         <a href="${deskHref}" class="cat-tag ${escHtml(DESK_CAT_CLASS[article.desk] || '')}" style="display:inline-flex;">${escHtml(deskDisplay(article.desk, lang))}</a>
@@ -273,12 +273,13 @@ ${lockedOverlay}
         <span class="meta-dot"></span>
         <span>${fr ? FR_UI.readTime(article.read_time) : `${article.read_time} min`}</span>
         <span class="meta-dot"></span>
-        <span>${escHtml(deskByline(article.desk, lang) || (fr ? FR_ARTICLE.editorial : 'HDQ Editorial'))}</span>${advisor ? `
+        <span>${escHtml(deskByline(article.desk, lang) || (fr ? FR_ARTICLE.editorial : 'HDQ Editorial'))}</span>${advisor && article.respond_html?.trim() ? `
         ${advisorJump(lang)}` : ''}
       </div>
       ${advisor ? advisorIntelligence(keyNumbers, lang, 'inline') : authed ? briefHtml : ''}
+      ${advisor ? options.beforeBodyHtml || '' : ''}
       <div class="article-body">${authed ? (reporting.body || '') : ''}</div>
-      ${advisor ? advisorAdvantage(article.respond_html, lang) : ''}${authed && article.sources_text ? `
+      ${advisor && article.respond_html?.trim() ? advisorAdvantage(reporting.advantage ?? article.respond_html, lang) : ''}${authed && article.sources_text ? `
       <div class="sources-box">
         <div class="sources-label">${fr ? FR_UI.sources : 'Sources'}</div>
         <p class="sources-text">${reporting.sources}</p>
@@ -295,6 +296,7 @@ ${lockedOverlay}
     </article>
     <aside>
       <div class="sidebar-sticky">
+        ${advisor ? options.sidebarNavigation || '' : ''}
         ${advisor ? advisorIntelligence(keyNumbers, lang, 'rail') : keyNumbersHtml}
         ${relatedHtml}
         <div class="sidebar-legal">
@@ -307,7 +309,7 @@ ${lockedOverlay}
 ${membershipFooterBand(lang)}`;
 
   return htmlResponse(pageShell(body, {
-    title: `${article.title} | HDQ Publishing Canada`,
+    title: options.editionLabel ? `${article.title} — HDQ ${options.editionLabel}` : `${article.title} | HDQ Publishing Canada`,
     activePage: 'news',
     activeDesk: article.desk,
     issueNo,
@@ -321,8 +323,8 @@ ${membershipFooterBand(lang)}`;
     publishedTime: article.published_at,
     section: deskDisplay(article.desk, lang),
     extraHead: articleSchemaTag(article, lang),
-    extraStyle: ARTICLE_CSS + lockedOverlayCSS + (advisor ? ADVISOR_CSS + CITATION_CSS : ''),
-    extraScript: advisor ? '<script src="/hdq-documentary-citations.js" defer></script>'
+    extraStyle: ARTICLE_CSS + lockedOverlayCSS + (advisor ? ADVISOR_CSS + CITATION_CSS + (options.extraStyle || '') : ''),
+    extraScript: advisor ? '<script src="/hdq-documentary-citations.js" defer></script>' + (options.extraScript || '')
       : authed ? articleScripts(article, lang) : '',
     bodyClass: authed ? '' : 'overlay-active',
     lang,

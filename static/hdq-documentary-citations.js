@@ -1,5 +1,5 @@
 (() => {
-  const body = document.querySelector('.article-wrap--advisor .article-body');
+  const body = document.querySelector('.article-wrap--advisor article');
   if (!body) return;
 
   let trigger, card, closeTimer, suppressedFocus, pointerTrigger;

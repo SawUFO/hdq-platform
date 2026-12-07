@@ -3,7 +3,8 @@ import { pageShell, escHtml, fmtDate, DESK_DISPLAY, DESK_CAT_CLASS, DESK_BYLINE,
 import { FR_UI, FR_ARTICLE, FR_LOCK, FR_STATIC, FR_DESK_DISPLAY } from '../fr-strings.js';
 import { deskDisplay, deskByline, articleToggleHref } from '../shell.js';
 import { membershipFooterBand } from './news.js';
-import { articleSchemaTag } from './article.js';
+import { articleSchemaTag, renderArticle } from './article.js';
+import advisorContract from '../advisor-presentation.cjs';
 
 const LOCKED_OVERLAY_CSS = `
 .hdq-locked-overlay { position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(11,26,48,0.72);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px); }
@@ -96,6 +97,14 @@ export async function renderThread(env, slug, authed = true) {
   const fr = lang === 'fr';
   const article = await env.DB.prepare(`SELECT * FROM articles WHERE slug=?`).bind(slug).first();
   if (!article) return new Response(null, { status: 302, headers: { Location: fr ? '/fr' : '/news' } });
+
+  if (authed && advisorContract.isAdvisorArticle(article)) {
+    return renderArticle(env, slug, authed, {
+      article,
+      editionLabel: fr ? FR_DESK_DISPLAY.thread : 'Daily Thread',
+      relatedLimit: 5,
+    });
+  }
 
   // This thread's permanent issue number — its position in publish order.
   const issueNo = await getArticleIssueNo(env, article.published_at);

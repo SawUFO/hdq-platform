@@ -3,7 +3,8 @@ import { pageShell, escHtml, fmtDate, articleUrl, htmlResponse, getArticleIssueN
 import { FR_UI, FR_ARTICLE, FR_LOCK, FR_STATIC, FR_DESK_DISPLAY } from '../fr-strings.js';
 import { deskDisplay, articleToggleHref } from '../shell.js';
 import { membershipFooterBand } from './news.js';
-import { articleSchemaTag } from './article.js';
+import { articleSchemaTag, renderArticle } from './article.js';
+import advisorContract from '../advisor-presentation.cjs';
 import { renderTroilusPresentation, troilusRevisionDate, TROILUS_CSS } from './troilus-presentation.js';
 
 const LOCKED_OVERLAY_CSS = `
@@ -166,11 +167,25 @@ export async function renderWeekend(env, slug, authed = true) {
   </a>`).join('')}
 </div>` : '';
 
+  const monthNavigation = `<nav class="mtoc" id="hdq-toc"><div class="mtoc-label">${fr ? FR_ARTICLE.inThisReport : 'In This Report'}</div></nav>`;
+  const monthMobileSlot = '<div id="hdq-toc-mobile-slot" class="month-toc-mobile-slot"></div>';
+  if (authed && !troilus && advisorContract.isAdvisorArticle(article)) {
+    return renderArticle(env, slug, authed, {
+      article,
+      editionLabel: label,
+      sidebarHtml: isMonth ? '' : weekDesksHtml,
+      sidebarNavigation: isMonth ? monthNavigation : '',
+      beforeBodyHtml: isMonth ? monthMobileSlot : '',
+      extraStyle: isMonth ? MONTH_CSS : '',
+      extraScript: isMonth ? monthScript() : '',
+    });
+  }
+
   // Sidebar: month gets contents rail + Month-in-Numbers; weekend gets Key Numbers + This Week's Desks
   const asideHtml = isMonth ? `
 <aside>
   <div class="sidebar-sticky">
-    <nav class="mtoc" id="hdq-toc"><div class="mtoc-label">${fr ? FR_ARTICLE.inThisReport : 'In This Report'}</div></nav>
+    ${monthNavigation}
     ${knHtml}
     <div class="sidebar-legal">
       <strong>${fr ? FR_ARTICLE.eduStrong : 'Educational content only.'}</strong> ${fr ? FR_ARTICLE.sidebarBodyAlt : 'HDQ is written for Canadian financial advisors. Not investment advice.'}
@@ -220,7 +235,7 @@ ${lockedOverlay}
         <span class="meta-dot"></span>
         <span>${fr ? FR_ARTICLE.editorial : 'HDQ Editorial'}</span>
       </div>
-      ${isMonth && authed ? '<div id="hdq-toc-mobile-slot" class="month-toc-mobile-slot"></div>' : ''}
+      ${isMonth && authed ? monthMobileSlot : ''}
       ${authed ? briefHtml : ''}
       <div class="article-body">${authed ? (article.body_html || '') : ''}</div>`}
       ${authed ? `
