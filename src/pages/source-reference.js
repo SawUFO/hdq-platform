@@ -1,4 +1,5 @@
 import { escHtml, htmlResponse, pageShell } from '../shell.js';
+import { citationCard, documentaryActions, sourceDetails } from './documentary-citation.js';
 
 const firstPublication = '2026-12-07T00:00:00';
 const table = 'hdq_source_references_v1';
@@ -24,7 +25,7 @@ const schema = `CREATE TABLE IF NOT EXISTS ${table} (
 )`;
 
 function originalUrl(href) {
-  if (!href?.startsWith('https://') || href.length > 1600) return null;
+  if (!/^https?:\/\//.test(href || '') || href.length > 1800 || /[\u0000-\u0020\u007f]/.test(href)) return null;
   const url = URL.parse(href);
   if (!url || url.username || url.password || url.port) return null;
   return url;
@@ -32,7 +33,7 @@ function originalUrl(href) {
 
 function documentaryUrl(href) {
   const url = originalUrl(href);
-  if (!url) return null;
+  if (!url || url.protocol !== 'https:') return null;
   const rule = Object.hasOwn(registry, url.hostname) && registry[url.hostname];
   if (!rule || !rule[0].test(url.pathname)) return null;
   if (url.search && !/^\?culture=(en-CA|fr-CA)$/.test(url.search)) return null;
@@ -40,8 +41,8 @@ function documentaryUrl(href) {
   return { url: url.href, publisher: rule[1] };
 }
 
-function database(env) {
-  const db = env.DB_EN || env.DB;
+function database(env, fr = false) {
+  const db = (fr && env.DB_FR) || env.DB_EN || env.DB;
   return db.withSession ? db.withSession('first-primary') : db;
 }
 
@@ -80,16 +81,36 @@ async function persist(db, references) {
   return known;
 }
 
-async function citations(body) {
+// Bibliographic registration is limited to links already published by HDQ.
+// This path stores metadata only and never requests the linked document.
+function bibliographicUrl(href) {
+  const url = originalUrl(href);
+  if (!url || !/^[a-z0-9.-]+[.][a-z]{2,}$/i.test(url.hostname)
+      || /(?:^|[.])(?:hdq[.]ca|hdqca[.]com)$/i.test(url.hostname)) return null;
+  return { url: url.href, publisher: documentaryUrl(href)?.publisher || '' };
+}
+
+function listedSources(text) {
+  return (text || '').split(/\r?\n/).map(line => {
+    const match = line.match(/^(?:(.*?)\s*\|\s*)?(https?:\/\/\S+)\s*$/);
+    const ref = match && bibliographicUrl(match[2]);
+    return { line, ref, label: match?.[1]?.trim() || '', href: match?.[2] };
+  });
+}
+
+async function citations(body, identify, listed) {
   const refs = new Map();
+  const remember = ref => {
+    if (!refs.has(ref.url)) refs.set(ref.url, ref);
+  };
+  for (const { ref, label } of listed) if (ref) remember({ ...ref, label });
   let current;
   await new HTMLRewriter().on('a[href]', {
     element(el) {
-      const document = documentaryUrl(el.getAttribute('href'));
-      if (!document || refs.size >= 24 || refs.has(document.url)) return;
-      const ref = { ...document, label: '' };
-      refs.set(document.url, ref);
-      current = ref;
+      const document = identify(el.getAttribute('href'));
+      if (!document || refs.has(document.url)) return;
+      current = { ...document, label: '' };
+      remember(current);
       el.onEndTag(() => { current = undefined; });
     },
     text(chunk) {
@@ -97,36 +118,63 @@ async function citations(body) {
     },
   }).transform(htmlResponse(body)).text();
   return Promise.all([...refs.values()].map(async ref => ({
-    ...ref, id: await sourceId(ref.url), label: ref.label.replace(/\s+/g, ' ').trim(),
+    ...ref, id: await sourceId(ref.url), label: ref.label.replace(/\s+/g, ' ').trim().slice(0, 240),
   })));
 }
 
-export async function sourceLinkedBody(article, env) {
+export async function sourceLinkedArticle(article, env, interactive = false) {
   const body = article.body_html || '';
+  const fallback = { body, sources: escHtml(article.sources_text || '') };
   if (!body || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(article.published_at)
-      || article.published_at < firstPublication) return body;
+      || article.published_at < firstPublication) return fallback;
   const now = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'America/Toronto', dateStyle: 'short', timeStyle: 'medium',
     hourCycle: 'h23',
   }).format(new Date()).replace(' ', 'T');
-  if (article.published_at > now) return body;
+  if (article.published_at > now) return fallback;
 
   try {
-    const references = await citations(body);
-    if (!references.length) return body;
-    const known = await persist(database(env), references);
-    const links = new Map(references.filter(ref => known.get(ref.id) === ref.url)
-      .map(ref => [ref.url, `${env.LANG === 'fr' ? '/fr' : ''}/sources/${ref.id}`]));
-    return await new HTMLRewriter().on('a[href]', {
+    const identify = interactive ? bibliographicUrl : documentaryUrl;
+    const listed = interactive ? listedSources(article.sources_text) : [];
+    const references = await citations(body, identify, listed);
+    if (!references.length) return fallback;
+    const fr = env.LANG === 'fr';
+    const db = database(env, interactive && fr);
+    const links = new Map();
+    for (let i = 0; i < references.length; i += 50) {
+      const group = references.slice(i, i + 50);
+      const known = await persist(db, group);
+      for (const ref of group) {
+        if (known.get(ref.id) === ref.url) {
+          links.set(ref.url, { ...ref, path: `${fr ? '/fr' : ''}/sources/${ref.id}` });
+        }
+      }
+    }
+    const rewritten = await new HTMLRewriter().on('a[href]', {
       element(el) {
-        const doc = documentaryUrl(el.getAttribute('href'));
+        const doc = identify(el.getAttribute('href'));
         const reference = doc && links.get(doc.url);
-        if (reference) el.setAttribute('href', reference);
+        if (!reference) return;
+        el.setAttribute('href', reference.path);
+        if (interactive) {
+          el.setAttribute('data-hdq-source', '');
+          el.setAttribute('target', '_blank');
+          el.setAttribute('rel', 'noopener');
+          el.after(citationCard(reference, reference.path, fr), { html: true });
+        }
       },
     }).transform(htmlResponse(body)).text();
+    const sources = interactive ? listed.map(({ line, ref, href }) => {
+      const link = ref && links.get(ref.url);
+      if (!link) return escHtml(line);
+      const index = line.lastIndexOf(href);
+      return escHtml(line.slice(0, index)) + `<a href="${link.path}" target="_blank" rel="noopener">${escHtml(href)}</a>`
+        + escHtml(line.slice(index + href.length));
+    }).join('\n') : fallback.sources;
+    return { body: rewritten, sources };
   } catch (error) {
     console.warn('HDQ source references unavailable', String(error).slice(0, 160));
-    return body;
+    return fallback;
   }
 }
 
@@ -136,30 +184,36 @@ export async function sourceReferencePage(env, id, lang) {
   if (!idPattern.test(id)) return new Response(missing, { status: 404 });
   let row;
   try {
-    row = await getById(database(env), id);
+    for (const alternate of [fr, !fr]) {
+      try {
+        row = await getById(database(env, alternate), id);
+      } catch (error) {
+        if (!String(error).includes('no such table')) throw error;
+      }
+      if (row) break;
+    }
   } catch (error) {
-    if (String(error).includes('no such table')) return new Response(missing, { status: 404 });
     return new Response(fr ? 'Référence temporairement indisponible.' : 'Source reference temporarily unavailable.', {
       status: 503, headers: { 'Retry-After': '60' },
     });
   }
   if (!row || !originalUrl(row.original_url)) return new Response(missing, { status: 404 });
 
-  const original = new URL(row.original_url);
-  const fragment = original.hash.slice(1);
-  const locator = /^page=\d+$/.test(fragment) ? fragment.slice(5) : fragment;
+  const info = sourceDetails(row.original_url, row.publisher, row.citation_label, fr);
   const heading = fr ? 'Référence documentaire' : 'Source reference';
   const counterpart = (fr ? '' : '/fr') + '/sources/' + id;
+  const detail = (label, value) => value ? `<dt>${label}</dt><dd>${escHtml(value)}</dd>` : '';
   const body = `<main class="source-reference">
     <p class="source-kicker">${heading}</p>
-    <h1>${escHtml(row.citation_label || row.publisher)}</h1>
+    <h1>${escHtml(info.title || new URL(row.original_url).hostname)}</h1>
     <dl>
-      <dt>${fr ? 'Éditeur original' : 'Original publisher'}</dt><dd>${escHtml(row.publisher)}</dd>
+      ${detail(fr ? 'Éditeur original' : 'Original publisher', info.publisher)}
+      ${detail(fr ? 'Date de publication' : 'Publication date', info.date)}
+      ${detail(fr ? 'Repère dans le document' : 'Document locator', info.locator)}
       <dt>${fr ? 'Référence créée le' : 'Reference created'}</dt><dd><time datetime="${escHtml(row.recorded_at)}">${escHtml(row.recorded_at.slice(0, 10))}</time></dd>
-      ${locator ? `<dt>${fr ? 'Page ou section citée' : 'Cited page or section'}</dt><dd>${escHtml(locator)}</dd>` : ''}
     </dl>
-    <p>${fr ? 'Aucune copie distribuable n’est accessible ici.' : 'No distributable copy is available here.'}</p>
-    <a class="source-original" href="${escHtml(row.original_url)}" rel="noreferrer">${fr ? 'Consulter la source originale' : 'Open the original source'}</a>
+    ${info.evidence ? `<p>${escHtml(info.evidence)}</p>` : ''}
+    <div class="source-original">${documentaryActions(row.original_url, info.publicCopy, fr)}</div>
   </main>`;
   return htmlResponse(pageShell(body, {
     title: `${heading} | HDQ`, lang, toggleHref: counterpart,
@@ -169,6 +223,7 @@ export async function sourceReferencePage(env, id, lang) {
       .source-reference h1{font-size:clamp(1.8rem,5vw,3.1rem);line-height:1.1;margin:8px 0 24px;overflow-wrap:anywhere}
       .source-kicker,.source-reference dt{font-weight:700;color:var(--navy-700)}
       .source-reference dd{margin:0 0 12px;overflow-wrap:anywhere}
-      .source-original{display:inline-block;margin-top:14px;text-decoration:underline;color:var(--navy-700)}`,
+      .source-original{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px}
+      .source-original a{text-decoration:underline;color:var(--navy-700)}`,
   }));
 }
