@@ -19,6 +19,8 @@ const OIDC_AUDIENCE = 'hdq-ask';
 const OIDC_WORKFLOW = 'SawUFO/hdq-delivery/.github/workflows/ask-index.yml@refs/heads/main';
 const FILE = /^(manifest\.json|dict-\d\d\.txt|post-\d+\.bin|docs-\d+\.jsonl|docmeta\.bin|docoff\.bin)$/;
 const BUILD = /^\d{8}T\d{6}Z$/;
+// Private editorial material is never served, even if an older index build still holds it.
+const PRIVATE_SOURCES = new Set(['memory']);
 
 let state = { checked: 0, build: null, ix: null, hdq: null, hdqEtag: null };
 let jwks = null;
@@ -52,6 +54,8 @@ export default {
         const sources = (url.searchParams.get('sources') || '').split(',').filter(Boolean);
         const limit = Math.min(10, +url.searchParams.get('limit') || 6);
         const evidence = await search(state.ix, q, { limit, sources });
+        // Public endpoint: record references only. Record data is used server-side for answers.
+        evidence.results = evidence.results.filter(r => !PRIVATE_SOURCES.has(r.source)).map(({ data, ...r }) => r);
         return json({ build: state.build, as_of: state.ix.manifest.as_of, ...evidence,
                       hdq: searchHdq(state.ix, state.hdq || [], q), hdq_label: HDQ_LABEL });
       }
@@ -142,7 +146,7 @@ ${catalogue}`;
 async function answer(env, question, body) {
   if (body.build && body.build !== state.build) return { error: 'The archive was refreshed. Please ask again.', stale: true };
   const docs = [...new Set((body.docs || []).map(Number).filter(d => Number.isInteger(d) && d >= 0 && d < state.ix.n))].slice(0, 24);
-  const evidence = await Promise.all(docs.map(d => record(state.ix, d)));
+  const evidence = (await Promise.all(docs.map(d => record(state.ix, d)))).filter(e => !PRIVATE_SOURCES.has(e.source));
   const wanted = new Set((body.hdq || []).slice(0, 6));
   const hdq = (state.hdq || []).filter(h => wanted.has(h.id)).map(({ _t, _b, ...h }) => h);
   if (!env.ANTHROPIC_API_KEY) {
