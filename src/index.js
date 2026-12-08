@@ -330,7 +330,7 @@ export default {
       // ── Archive, charts, fund intel ───────────────────────────────────────
       if (path === '/archive' || path === '/hdq-archive') return renderArchive(env, url.searchParams, authed);
       if (path === '/charts') return renderCharts(env, url.searchParams, authed);
-      if (path === '/fund-intel') return renderFundIntel(env, authed);
+      if (path === '/fund-intel' || path === '/ask') return renderFundIntel(env, authed);
 
       // ── Articles ──────────────────────────────────────────────────────────
       const articleMatch = path.match(/^\/(\d{4}\/\d{2}\/\d{2}\/.+)$/);

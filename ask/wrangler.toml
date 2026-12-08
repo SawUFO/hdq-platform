@@ -1,0 +1,10 @@
+# Ask HDQ backend (hdq.ca/fund-intel). Deployed by .github/workflows/deploy-ask.yml.
+name = "hdq-ask"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+# Search index, uploaded nightly by SawUFO/hdq-delivery (ask-index.yml) and hdq.json by this repo.
+[[r2_buckets]]
+binding = "INDEX"
+bucket_name = "hdq-ask-index"

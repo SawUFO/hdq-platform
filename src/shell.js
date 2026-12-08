@@ -163,7 +163,7 @@ export function pageShell(bodyHtml, opts = {}) {
     { href: aboutHref,                      label: FR_UI.about,    key: 'about' },
   ] : [
     { href: '/news',                        label: 'News',                key: 'news' },
-    { href: '/fund-intel',                  label: 'Fund Intelligence',   key: 'fund-intel' },
+    { href: '/fund-intel',                  label: 'Ask HDQ',             key: 'fund-intel' },
     { href: '/charts',                      label: 'Charts',              key: 'charts' },
     { href: '/archive',                     label: 'Archives',            key: 'archive' },
     { href: institutionalHref('en'),        label: instLabel,             key: 'institutional' },

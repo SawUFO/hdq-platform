@@ -1,0 +1,38 @@
+name: Ask HDQ
+
+# Deploys the hdq-ask Worker (backend of the Ask HDQ page at /fund-intel) and refreshes the
+# HDQ reporting lane (hdq.json: our own articles and charts) after each article upload.
+# Independent of deploy.yml and seed-d1.yml: a failure here cannot block article publishing.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ask/**
+      - scripts/daily/**
+      - .github/workflows/ask-hdq.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ask-hdq
+  cancel-in-progress: false
+
+jobs:
+  deploy-and-lane:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Deploy hdq-ask Worker
+        run: npx --yes wrangler@4 deploy --config ask/wrangler.toml
+      - name: Export HDQ reporting lane
+        run: python3 -I ask/lane/hdq_lane_export.py . hdq.json
+      - name: Upload hdq.json to the Ask HDQ bucket
+        run: npx --yes wrangler@4 r2 object put hdq-ask-index/hdq.json --file hdq.json --content-type application/json --remote
