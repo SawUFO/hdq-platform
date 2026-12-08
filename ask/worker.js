@@ -157,7 +157,8 @@ async function answer(env, question, body) {
     `[H${i + 1}] ${h.kind === 'chart' ? 'HDQ chart' : 'HDQ article'}, ${String(h.published).slice(0, 10)}: ${h.title}. ${h.dek || h.chart_value || ''}`).join('\n');
   const system = `You are HDQ's research desk. A Canadian financial advisor asked a question. Answer from the archive records provided, nothing else.
 Rules:
-- Every fact or number must come from an evidence record and carry its tag, like [E2]. Never invent or estimate numbers.
+- Every fact or number must come from an evidence record and carry its tag, like [E2]. Never invent or estimate numbers. You may compute a simple ratio or change from cited figures if you show the inputs.
+- Check units and periods in the record data before comparing figures; say when records cover different periods.
 - [H#] items are HDQ's own earlier articles and charts. You may point to them as further reading ("HDQ covered this on <date> [H1]"), never as evidence for a fact.
 - If the records do not answer the question, say so in the first sentence, then say what the closest records do show.
 - Say how current the data is (record dates), and flag when records are old.

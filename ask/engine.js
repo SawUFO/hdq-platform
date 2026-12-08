@@ -26,7 +26,7 @@ export function fnv1a(text) {
 // ── index loading (cached per isolate) ──────────────────────────────────────
 export async function openIndex(store) {
   const manifest = JSON.parse(await store.text('manifest.json'));
-  // docmeta.bin: per record u16 source, u16 year, u32 title hash (8 bytes), read in place.
+  // docmeta.bin: per record u16 source, u16 event day (since 1900), u32 title hash (8 bytes), read in place.
   const metaBuffer = await store.bytes('docmeta.bin');
   const u16 = new Uint16Array(metaBuffer), u32 = new Uint32Array(metaBuffer);
   const offsets = new Uint32Array(await store.bytes('docoff.bin'));
@@ -255,7 +255,7 @@ export async function search(ix, query, { limit = 8, sources = null } = {}) {
     if (allowed && !allowed.has(src)) continue;
     const b = boost[src];
     const complete = s.count[doc] === n;
-    keys[m] = (complete ? 1e9 + s.score[doc] * b * 1e6 : s.covered[doc] * b * 1e6 + s.score[doc] * b * 1e2) + ix.u16[(doc) * 4 + 1] * 1e-6;
+    keys[m] = (complete ? 1e9 + s.score[doc] * b * 1e6 : s.covered[doc] * b * 1e6 + s.score[doc] * b * 1e2) + ix.u16[(doc) * 4 + 1] * 1e-5;
     cand[m++] = doc;
   }
   // Top 400 without sorting everything (CPU budget).
@@ -267,13 +267,15 @@ export async function search(ix, query, { limit = 8, sources = null } = {}) {
   }
   order.sort((a, b) => keys[b] - keys[a]);
 
+  // At most 3 per dataset when searching everything; a search aimed at datasets may fill up from them.
+  const perSourceCap = allowed ? limit : 3;
   const out = [], overflow = [], folded = new Map(), perSource = new Map();
   for (const i of order) {
     const doc = cand[i];
     const key = ix.u16[(doc) * 4] + ':' + ix.u32[(doc) * 2 + 1];
     if (folded.has(key)) { folded.set(key, folded.get(key) + 1); continue; }
     folded.set(key, 0);
-    if ((perSource.get(ix.u16[(doc) * 4]) || 0) >= 3) { overflow.push(doc); continue; }
+    if ((perSource.get(ix.u16[(doc) * 4]) || 0) >= perSourceCap) { overflow.push(doc); continue; }
     perSource.set(ix.u16[(doc) * 4], (perSource.get(ix.u16[(doc) * 4]) || 0) + 1);
     out.push(doc);
     if (out.length >= limit) break;

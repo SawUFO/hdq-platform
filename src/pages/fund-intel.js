@@ -162,16 +162,16 @@ ${lockedOverlay}
       if (plan.error && !plan.searches) throw new Error(plan.error);
       status('Searching the archive (' + plan.searches.length + (plan.searches.length > 1 ? ' searches' : ' search') + ')…');
       return Promise.all(plan.searches.map(function (s) {
-        var url = W + '/search?limit=6&q=' + encodeURIComponent(s.query) + (s.sources && s.sources.length ? '&sources=' + encodeURIComponent(s.sources.join(',')) : '');
+        var url = W + '/search?limit=' + (s.sources && s.sources.length ? 10 : 6) + '&q=' + encodeURIComponent(s.query) + (s.sources && s.sources.length ? '&sources=' + encodeURIComponent(s.sources.join(',')) : '');
         return fetch(url).then(function (r) { return r.json(); }).catch(function () { return null; });
       }));
     }).then(function (runs) {
       runs = runs.filter(function (r) { return r && r.results; });
       if (!runs.length) throw new Error('The archive search is not available right now.');
       var seen = {}, docs = [], hdqSeen = {}, hdq = [];
-      for (var rank = 0; rank < 6; rank++) runs.forEach(function (r) {
+      for (var rank = 0; rank < 10; rank++) runs.forEach(function (r) {
         var x = r.results[rank];
-        if (x && !seen[x.doc] && docs.length < 16) { seen[x.doc] = 1; docs.push(x.doc); }
+        if (x && !seen[x.doc] && docs.length < 20) { seen[x.doc] = 1; docs.push(x.doc); }
       });
       runs.forEach(function (r) { (r.hdq || []).forEach(function (h) { if (!hdqSeen[h.id] && hdq.length < 5) { hdqSeen[h.id] = 1; hdq.push(h.id); } }); });
       var order = { strong: 3, partial: 2, weak: 1, none: 0 };
