@@ -8,3 +8,18 @@ workers_dev = true
 [[r2_buckets]]
 binding = "INDEX"
 bucket_name = "hdq-ask-index"
+
+# Public abuse limits per visitor IP (approximate, per Cloudflare location). Daily Claude cap is in worker.js.
+[[ratelimits]]
+name = "SEARCH_LIMIT"
+namespace_id = "4101"
+  [ratelimits.simple]
+  limit = 40
+  period = 60
+
+[[ratelimits]]
+name = "ASK_LIMIT"
+namespace_id = "4102"
+  [ratelimits.simple]
+  limit = 8
+  period = 60

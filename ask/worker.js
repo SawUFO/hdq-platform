@@ -21,6 +21,9 @@ const FILE = /^(manifest\.json|dict-\d\d\.txt|post-\d+\.bin|docs-\d+\.jsonl|docm
 const BUILD = /^\d{8}T\d{6}Z$/;
 // Private editorial material is never served, even if an older index build still holds it.
 const PRIVATE_SOURCES = new Set(['memory']);
+// Cost boundary: Claude calls per UTC day across all visitors (one question = plan + answer = 2 calls).
+// Counted in R2 (usage/<date>.json); a soft cap, so a burst can overshoot it by a few calls.
+const DAILY_CLAUDE_CALLS = 200;
 
 let state = { checked: 0, build: null, ix: null, hdq: null, hdqEtag: null };
 let jwks = null;
@@ -49,7 +52,9 @@ export default {
                       answers: !!env.ANTHROPIC_API_KEY });
       }
       if (!(await load(env))) return json({ error: 'The archive index is not loaded yet.' }, 503);
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
       if (path === '/search' && request.method === 'GET') {
+        if (!(await allowed(env.SEARCH_LIMIT, ip))) return json({ error: 'Too many searches. Wait a minute and try again.' }, 429);
         const q = (url.searchParams.get('q') || '').slice(0, 300);
         const sources = (url.searchParams.get('sources') || '').split(',').filter(Boolean);
         const limit = Math.min(10, +url.searchParams.get('limit') || 6);
@@ -61,6 +66,7 @@ export default {
       }
       if ((path === '/plan' || path === '/answer') && request.method === 'POST') {
         if (!ORIGINS.includes(origin)) return json({ error: 'Not allowed from this site.' }, 403);
+        if (!(await allowed(env.ASK_LIMIT, ip))) return json({ error: 'Too many questions. Wait a minute and try again.' }, 429);
         const body = await request.json();
         const question = String(body.question || '').trim().slice(0, 600);
         if (question.length < 4) return json({ error: 'Ask a question.' }, 400);
@@ -105,6 +111,23 @@ async function load(env) {
   return true;
 }
 
+// ── Limits ──────────────────────────────────────────────────────────────────
+async function allowed(limiter, key) {
+  if (!limiter) return true;
+  const { success } = await limiter.limit({ key });
+  return success;
+}
+
+// Reserve one Claude call against today's cap. Returns false once the cap is reached.
+async function spend(env) {
+  const key = `usage/${new Date().toISOString().slice(0, 10)}.json`;
+  const obj = await env.INDEX.get(key);
+  const used = obj ? ((await obj.json()).claude_calls || 0) : 0;
+  if (used >= DAILY_CLAUDE_CALLS) return false;
+  await env.INDEX.put(key, JSON.stringify({ claude_calls: used + 1, cap: DAILY_CLAUDE_CALLS }));
+  return true;
+}
+
 // ── Claude ──────────────────────────────────────────────────────────────────
 async function claude(env, system, user, maxTokens) {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -120,6 +143,7 @@ async function claude(env, system, user, maxTokens) {
 async function plan(env, question) {
   const fallback = { searches: [{ query: question }], planned: false };
   if (!env.ANTHROPIC_API_KEY) return fallback;
+  if (!(await spend(env))) return { ...fallback, capped: true };
   const catalogue = state.ix.manifest.sources.filter(s => s.records)
     .map(s => `${s.name} (${s.records}): ${s.description} | e.g. ${s.samples.slice(0, 2).join(' ; ')}`.slice(0, 260))
     .join('\n');
@@ -146,16 +170,22 @@ ${catalogue}`;
 async function answer(env, question, body) {
   if (body.build && body.build !== state.build) return { error: 'The archive was refreshed. Please ask again.', stale: true };
   const docs = [...new Set((body.docs || []).map(Number).filter(d => Number.isInteger(d) && d >= 0 && d < state.ix.n))].slice(0, 24);
-  const evidence = (await Promise.all(docs.map(d => record(state.ix, d)))).filter(e => !PRIVATE_SOURCES.has(e.source));
+  const records = (await Promise.all(docs.map(d => record(state.ix, d)))).filter(e => !PRIVATE_SOURCES.has(e.source));
+  // Redistribution rights are not yet classified per source, so the browser gets references only:
+  // record data is read here for Claude and never returned.
+  const evidence = records.map(({ data, ...e }) => e);
   const wanted = new Set((body.hdq || []).slice(0, 6));
   const hdq = (state.hdq || []).filter(h => wanted.has(h.id)).map(({ _t, _b, ...h }) => h);
   if (!env.ANTHROPIC_API_KEY) {
     return { answer: null, note: 'Written answers are not switched on yet. The records below are what the archive holds.', evidence, hdq };
   }
-  if (!evidence.length) {
+  if (!records.length) {
     return { answer: 'The archive has no record that matches this question. Try naming the institution, program or dataset.', evidence, hdq };
   }
-  const blocks = evidence.map((e, i) =>
+  if (!(await spend(env))) {
+    return { answer: null, note: "Ask HDQ has reached today's limit for written answers. The records below are what the archive holds; written answers resume tomorrow.", evidence, hdq };
+  }
+  const blocks = records.map((e, i) =>
     `[E${i + 1}] ${e.source} | ${e.title} | dated ${e.event || 'n/a'} | ${e.locator}\n${e.data}`).join('\n\n');
   const reporting = hdq.map((h, i) =>
     `[H${i + 1}] ${h.kind === 'chart' ? 'HDQ chart' : 'HDQ article'}, ${String(h.published).slice(0, 10)}: ${h.title}. ${h.dek || h.chart_value || ''}`).join('\n');
@@ -166,6 +196,7 @@ Rules:
 - [H#] items are HDQ's own earlier articles and charts. You may point to them as further reading ("HDQ covered this on <date> [H1]"), never as evidence for a fact.
 - If the records do not answer the question, say so in the first sentence, then say what the closest records do show.
 - Say how current the data is (record dates), and flag when records are old.
+- State facts and figures in your own words with their tag. Never reproduce record text: no quotation longer than a short phrase (under 15 words), and at most one per record.
 - Write for an advisor: lead with the answer in one or two sentences, then what it means for clients, then caveats. 250 words at most. Markdown with short paragraphs or bullets, no headings.`;
   const user = `Question: ${question}\n\nEvidence records:\n${blocks}\n\n${reporting ? 'HDQ reporting:\n' + reporting : ''}`;
   return { answer: await claude(env, system, user, 900), evidence, hdq };

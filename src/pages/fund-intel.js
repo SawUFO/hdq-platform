@@ -143,7 +143,7 @@ ${lockedOverlay}
     return '<div class="ah-ev" id="ah-e' + (i + 1) + '"><div class="ah-ev-head"><span class="ah-ev-tag">E' + (i + 1) + '</span>' +
       '<span class="ah-ev-title">' + esc(e.title) + '</span></div>' +
       '<div class="ah-ev-meta">' + esc(e.source) + (e.event ? ' · ' + esc(e.event) : '') + ' · ' + link + esc(e.locator) + '</div>' +
-      (e.data ? '<details><summary>Record data</summary><pre>' + esc(e.data) + '</pre></details>' : '') + '</div>';
+      '</div>';
   }
   function hdqHtml(h, i) {
     return '<div class="ah-ev" id="ah-h' + (i + 1) + '"><div class="ah-ev-head"><span class="ah-ev-tag">H' + (i + 1) + '</span>' +
