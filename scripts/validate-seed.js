@@ -29,6 +29,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { validateArticleCharts } = require("./validate-chart-framework.js");
 const { MARKER, FIRST_DATE, MORNING_DESKS, isAdvisorArticle } = require("../src/advisor-presentation.cjs");
 
 const ROOT = __dirname;
@@ -207,6 +208,7 @@ function validate(edition, filename, opts = {}) {
           `It would take over the front page. Fix the timestamp, or re-run with allow_future ticked.`);
       }
     }
+    if (pm) errors.push(...validateArticleCharts(r, where));
     if (edition === "fr") {
       if (!r.en_slug) warnings.push(`${where}: en_slug is missing, so this article has no English twin link.`);
     }

@@ -226,7 +226,11 @@ async function main() {
   console.log('Done. ' + totalInserted + ' charts inserted. ' + totalSkipped + ' articles had no charts.');
 }
 
-main().catch(function(err) {
-  console.error(err);
-  process.exit(1);
-});
+module.exports = { extractCharts };
+
+if (require.main === module) {
+  main().catch(function(err) {
+    console.error(err);
+    process.exit(1);
+  });
+}
