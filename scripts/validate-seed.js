@@ -31,6 +31,8 @@ const fs = require("fs");
 const path = require("path");
 const { validateArticleCharts } = require("./validate-chart-framework.js");
 const { MARKER, FIRST_DATE, MORNING_DESKS, isAdvisorArticle } = require("../src/advisor-presentation.cjs");
+const { parseHeader, validateCycleRows, findCycleIdReuse, findCycleFiles, hasStrayHeader, validatePair } = require("./cycle-header.js");
+const { checkCycleStatements } = require("./cycle-sql.js");
 
 const ROOT = __dirname;
 const FOLDERS = { en: "daily", fr: "daily-fr" };
@@ -100,18 +102,27 @@ function torontoNow(date = new Date()) {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`;
 }
 
-function validateAdvisorEdition(rows, edition, filename, errors) {
+function validateAdvisorEdition(rows, edition, filename, errors, cycle = false) {
   const marked = rows.filter(row => row.body_html?.includes(MARKER));
+  if (cycle && marked.length !== rows.length) {
+    errors.push(`${filename}: a cycle file requires advisor-v1 on every article.`);
+  }
   if (!marked.length) return;
 
   const date = marked[0].published_at?.slice(0, 10);
   const morning = marked[0].article_type === "article";
-  const completeEdition = morning
+  // A cycle file is any number of articles (the header's "articles"), each on a
+  // Morning desk, all dated alike. The legacy rule is kept, unchanged, for old files.
+  const completeEdition = cycle
+    ? rows.every(row => row.published_at?.slice(0, 10) === date)
+    : morning
     ? rows.map(row => row.desk).join(",") === MORNING_DESKS.join(",")
       && rows.every(row => row.article_type === "article" && row.published_at?.slice(0, 10) === date)
     : rows.length === 1;
-  if (marked.length !== rows.length || !completeEdition) {
-    errors.push(`${filename}: advisor-v1 requires five ordered Morning desks or one Thread, Weekend or Monthly article.`);
+  if (cycle ? !completeEdition : (marked.length !== rows.length || !completeEdition)) {
+    errors.push(cycle
+      ? `${filename}: the articles of a cycle file must share one publication date.`
+      : `${filename}: advisor-v1 requires five ordered Morning desks or one Thread, Weekend or Monthly article.`);
   }
   if (new Set(rows.map(row => row.slug)).size !== rows.length) {
     errors.push(`${filename}: a marked edition requires distinct slugs.`);
@@ -166,9 +177,10 @@ function validate(edition, filename, opts = {}) {
     // what actually stops an English file being seeded into the French DB.
     warnings.push(`"${filename}" is not named like a French file (...-fr.sql); check it belongs in scripts/daily-fr/.`);
   }
-  const file = path.join(ROOT, folder, filename);
+  const root = opts.root || ROOT;
+  const file = path.join(root, folder, filename);
   if (!fs.existsSync(file)) {
-    const other = path.join(ROOT, FOLDERS[edition === "en" ? "fr" : "en"], filename);
+    const other = path.join(root, FOLDERS[edition === "en" ? "fr" : "en"], filename);
     errors.push(`scripts/${folder}/${filename} does not exist on this branch.` +
       (fs.existsSync(other) ? ` It exists in scripts/${FOLDERS[edition === "en" ? "fr" : "en"]}/ — wrong workflow?` : ""));
     return { errors, warnings };
@@ -176,8 +188,35 @@ function validate(edition, filename, opts = {}) {
   if (errors.length) return { errors, warnings };
 
   let rows;
-  try { rows = parseArticles(fs.readFileSync(file, "utf8")); }
+  const text = fs.readFileSync(file, "utf8");
+  const header = parseHeader(text);
+  const cycle = header.present;
+  if (cycle && header.errors.length) {
+    return { errors: header.errors.map((m) => `${filename}: ${m}`), warnings };
+  }
+  if (!cycle && hasStrayHeader(text)) {
+    return { errors: [`${filename}: contains an "-- hdq-cycle:" line that is not the first line of the file, so it would be read as a legacy file. Put the header block at the very top or remove the line.`], warnings };
+  }
+  if (opts.requireCycle && opts.allowFuture) {
+    return { errors: [`${filename}: the automated cycle path never allows a future publication date; scheduling ahead is a manual run.`], warnings };
+  }
+  if (!cycle && opts.requireCycle) {
+    return { errors: [`${filename}: this path seeds cycle files only, and the file has no valid "-- hdq-cycle: 1" header at the top. Legacy files are seeded by the manual workflows.`], warnings };
+  }
+  try { rows = parseArticles(text); }
   catch (e) { return { errors: [`${filename}: ${e.message}`], warnings }; }
+  if (cycle) {
+    // The automated path may seed only plain article inserts: a stray UPDATE, DELETE, second row
+    // or extra table would escape the slug-keyed backup and overwrite guard.
+    const sql = checkCycleStatements(text, filename);
+    errors.push(...sql.errors);
+    if (!sql.errors.length && sql.count !== rows.length) {
+      errors.push(`${filename}: ${sql.count} statement(s) but ${rows.length} article row(s) were read; the file must be one INSERT OR REPLACE per article and nothing else.`);
+    }
+  }
+  if (!rows.length && cycle) {
+    return { errors: [...errors, `${filename}: a cycle file defines at least one article, and this one defines none.`], warnings, count: 0 };
+  }
   if (!rows.length) {
     // A fix-up script (UPDATE/DELETE only) is legitimate; the edition and
     // file-location checks above still applied.
@@ -214,11 +253,12 @@ function validate(edition, filename, opts = {}) {
     }
   }
 
-  validateAdvisorEdition(rows, edition, filename, errors);
+  validateAdvisorEdition(rows, edition, filename, errors, cycle);
+  if (cycle) errors.push(...validateCycleRows(header, rows, { edition, filename }));
 
   // Cross-file checks.
-  const dir = path.join(ROOT, folder);
-  const others = fs.readdirSync(dir).filter((f) => f.endsWith(".sql") && f !== filename);
+  const dir = path.join(root, folder);
+  const others = fs.readdirSync(dir).filter((f) => f.endsWith(".sql") && f !== filename).sort();
   const bySlug = new Map();
   const enSlugs = new Map();
   const scan = (d, files, into) => {
@@ -229,17 +269,48 @@ function validate(edition, filename, opts = {}) {
     }
   };
   scan(dir, others, (slug, f) => { if (!bySlug.has(slug)) bySlug.set(slug, f); });
-  if (edition === "fr") {
-    const enDir = path.join(ROOT, FOLDERS.en);
-    scan(enDir, fs.readdirSync(enDir).filter((f) => f.endsWith(".sql")), (slug, _file, row) => {
+  // A French cycle file is checked against the one English file that carries its cycle_id,
+  // as a pair. Its twins are looked up in that file only, never by which file a scan met first.
+  let pairedEn = null;
+  if (edition === "fr" && cycle) {
+    const enDir = path.join(root, FOLDERS.en);
+    const twins = findCycleFiles(enDir, header.fields.cycle_id, "en");
+    if (twins.length !== 1) {
+      errors.push(`${filename}: expected exactly one English cycle file with cycle_id ${header.fields.cycle_id} in scripts/daily/, found ${twins.length}${twins.length ? ` (${twins.join(", ")})` : ""}.`);
+    } else {
+      const enText = fs.readFileSync(path.join(enDir, twins[0]), "utf8");
+      const enHeader = parseHeader(enText);
+      let enRows = null;
+      try { enRows = parseArticles(enText); } catch (e) { errors.push(`${twins[0]}: ${e.message}`); }
+      if (enHeader.errors.length) errors.push(...enHeader.errors.map((m) => `${twins[0]}: ${m}`));
+      else if (enRows) {
+        errors.push(...validatePair({ filename: twins[0], header: enHeader, rows: enRows }, { filename, header, rows }));
+        pairedEn = enRows;
+      }
+    }
+  }
+  if (edition === "fr" && cycle) {
+    for (const row of pairedEn || []) enSlugs.set(row.slug, row);
+  } else if (edition === "fr") {
+    const enDir = path.join(root, FOLDERS.en);
+    scan(enDir, fs.readdirSync(enDir).filter((f) => f.endsWith(".sql")).sort(), (slug, file, row) => {
       if (!enSlugs.has(slug) || isAdvisorArticle(row)) enSlugs.set(slug, row);
     });
   }
+  const corrections = new Set(cycle ? header.fields.correction_of : []);
+  if (cycle) {
+    const reuse = findCycleIdReuse(dir, filename, header);
+    if (reuse) errors.push(`${filename}: cycle_id ${header.fields.cycle_id} is already used by ${reuse}. A cycle id is used once, never reused; a correction takes a new cycle id and names the slug in correction_of.`);
+  }
   for (const r of rows) {
     if (bySlug.has(r.slug)) {
-      warnings.push(`${filename} [${r.slug}]: also defined in ${bySlug.get(r.slug)}; seeding replaces that article.`);
+      if (cycle && !corrections.has(r.slug)) {
+        errors.push(`${filename} [${r.slug}]: already defined in ${bySlug.get(r.slug)}. A cycle file does not overwrite; to replace it on purpose add "-- correction_of: ${r.slug}" to the header.`);
+      } else {
+        warnings.push(`${filename} [${r.slug}]: also defined in ${bySlug.get(r.slug)}; seeding replaces that article.`);
+      }
     }
-    if (edition === "fr" && r.en_slug && !enSlugs.has(r.en_slug)) {
+    if (edition === "fr" && r.en_slug && !enSlugs.has(r.en_slug) && !(cycle && !pairedEn)) {
       errors.push(`${filename} [${r.slug}]: en_slug "${r.en_slug}" is not defined in any scripts/daily/ file.`);
     }
     if (edition === "fr" && r.en_slug && enSlugs.has(r.en_slug)) {
@@ -259,7 +330,9 @@ module.exports = { validate, parseArticles, parseValues, torontoNow };
 if (require.main === module) {
   const [edition, filename, ...flags] = process.argv.slice(2);
   const allowFuture = flags.includes("--allow-future");
-  const { errors, warnings, count } = validate(edition, filename, { allowFuture });
+  // --require-cycle is for the automated trigger path: it refuses a legacy file or any malformed header.
+  const requireCycle = flags.includes("--require-cycle");
+  const { errors, warnings, count } = validate(edition, filename, { allowFuture, requireCycle });
   for (const w of warnings) console.warn(`::warning::${w}`);
   if (errors.length) fail(errors);
   console.log(`OK: ${filename} (${edition}) — ${count} article(s) passed pre-flight checks.`);
