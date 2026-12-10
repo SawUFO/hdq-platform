@@ -1,0 +1,217 @@
+# PROPOSAL ONLY. This file is not in any repository, has not been dispatched, and changes nothing. It is the offline design Emily asked for
+# (option G, a separate narrowly scoped workflow, so seed-d1.yml, seed-d1-fr.yml and extract-charts.yml stay exactly as they are).
+# If ever proposed for the platform repository, the whole change is TWO new files: this one and scripts/pilot-guard.js. Nothing existing is edited.
+#
+# Three phases, chosen by the engine, never by a person typing a file name:
+#   check   guard only. No wrangler, no secret, no database. Shows the hosted runtime, the exact commit and the real validator on the real file.
+#   backup  read-only. Reads the rows the file would replace, builds and verifies the rollback backup, uploads it. Writes nothing.
+#   seed    reads the same rows again, refuses unless they are exactly what the backup run recorded (before_sha256), then writes, extracts charts
+#           (English only), reads back and proves the rows now equal the file, and uploads a receipt and the restore files.
+#
+# Order inside a run, and why:
+#   1. check out the exact commit the engine approved (expected_sha), not "whatever main is now"
+#   2. guard, BEFORE any step that holds a secret: event, ref, run commit, checked-out commit, clean tree, file bytes and digest, and the
+#      repository's own validator in cycle-only mode with warnings blocking
+#   3. only the steps marked SECRET hold the Cloudflare credentials. Everything that decides (gate, backup, receipt) holds none.
+#   4. a receipt is written and uploaded even when a step failed, and records what happened, not what was intended
+#
+# What this does NOT do, stated plainly:
+#   - It does not stop a person from running a manual seed workflow at the same moment. The engine looks for runs in flight before it dispatches;
+#     between the before-state read and the write there is a window of seconds that nothing here can close. That is an operator rule for the first
+#     supervised pilot, and a server-side gate (a protected workflow and a constrained service identity) for anything unattended.
+#   - It does not prove the tree is the reviewed tree. main is unprotected, so a commit that edits this file or the guard changes the protection.
+#   - wrangler is pinned to one version, but its own dependencies are not (the platform has no lockfile).
+#   - The IndexNow ping is left out on purpose (it affects no article and no chart; a later scheduling decision).
+name: Seed Pilot (guarded)
+run-name: seed-pilot ${{ inputs.phase }} ${{ inputs.language }} ${{ inputs.sql_file }} ${{ inputs.expected_sha }} ${{ inputs.sql_sha256 }} ${{ inputs.before_sha256 }} ${{ inputs.nonce }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: 'check, backup or seed'
+        required: true
+        type: choice
+        options: [check, backup, seed]
+      language:
+        description: 'Edition: en or fr'
+        required: true
+        type: choice
+        options: [en, fr]
+      sql_file:
+        description: 'Bare file name of a cycle SQL file in scripts/daily/ (en) or scripts/daily-fr/ (fr)'
+        required: true
+        type: string
+      expected_sha:
+        description: 'Full 40-character commit the engine approved. The run refuses if it is anywhere else.'
+        required: true
+        type: string
+      sql_sha256:
+        description: 'SHA-256 of the frozen SQL file'
+        required: true
+        type: string
+      before_sha256:
+        description: 'seed only: the before-state digest the backup run recorded. Use - for check and backup.'
+        required: true
+        type: string
+      nonce:
+        description: '16 hex characters chosen by the engine for this one dispatch, so a retry never shares a title with the attempt before it'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seed-pilot
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    name: seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PHASE: ${{ inputs.phase }}
+      LANGUAGE: ${{ inputs.language }}
+      SQL_FILE: ${{ inputs.sql_file }}
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      SQL_SHA256: ${{ inputs.sql_sha256 }}
+      BEFORE_SHA256: ${{ inputs.before_sha256 }}
+      NONCE: ${{ inputs.nonce }}
+      WRANGLER_VERSION: '4.173.0'
+    steps:
+      - name: Check out the exact approved commit
+        id: checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up Node
+        id: node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22.23.5'
+
+      - name: Guard (holds no secret)
+        id: guard
+        env:
+          WORK: ${{ runner.temp }}/pilot
+          GUARD_RECEIPT: ${{ runner.temp }}/pilot/guard-receipt.json
+        run: node scripts/pilot-guard.js guard
+
+      - name: Install wrangler (exact version)
+        id: wrangler
+        if: ${{ inputs.phase != 'check' }}
+        run: npm install -g "wrangler@${WRANGLER_VERSION}"
+
+      # SECRET. Read-only: two SELECTs, nothing is written. preflight-slugs.js says pending (no row of the file is live) or applied (every row is
+      # live with exactly the file's values) and REFUSES a partial or conflicting state; rollback.js reads the full rows and the charts of those slugs.
+      - name: Read before-state (read-only)
+        id: before
+        if: ${{ inputs.phase != 'check' }}
+        env:
+          WORK: ${{ runner.temp }}/pilot
+          DB_NAME: ${{ steps.guard.outputs.db_name }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK"
+          node scripts/preflight-slugs.js query "$LANGUAGE" "$SQL_FILE" > "$WORK/preflight-query.sql"
+          wrangler d1 execute "$DB_NAME" --remote --json --file="$WORK/preflight-query.sql" > "$WORK/preflight.json"
+          node scripts/preflight-slugs.js check "$LANGUAGE" "$SQL_FILE" "$WORK/preflight.json" | tee "$WORK/preflight.txt"
+          node scripts/rollback.js query "$LANGUAGE" "$SQL_FILE" > "$WORK/backup-query.sql"
+          wrangler d1 execute "$DB_NAME" --remote --json --file="$WORK/backup-query.sql" > "$WORK/before.json"
+
+      - name: Build and verify backup (holds no secret)
+        id: backup
+        if: ${{ inputs.phase != 'check' }}
+        env:
+          WORK: ${{ runner.temp }}/pilot
+        run: |
+          set -euo pipefail
+          node scripts/rollback.js build "$LANGUAGE" "$SQL_FILE" "$WORK/before.json" "$WORK/backup" --commit "$EXPECTED_SHA"
+          node scripts/rollback.js verify "$LANGUAGE" "$SQL_FILE" "$WORK/backup" --commit "$EXPECTED_SHA"
+
+      - name: Gate before write (holds no secret)
+        id: gate
+        if: ${{ inputs.phase != 'check' }}
+        env:
+          WORK: ${{ runner.temp }}/pilot
+        run: node scripts/pilot-guard.js gate
+
+      # SECRET. The only step that changes article rows. Runs only in the seed phase, only when the gate said write=yes.
+      - name: Execute SQL against D1
+        id: write
+        if: ${{ inputs.phase == 'seed' && steps.gate.outputs.write == 'yes' }}
+        env:
+          DB_NAME: ${{ steps.guard.outputs.db_name }}
+          SQL_PATH: ${{ steps.guard.outputs.sql_path }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: wrangler d1 execute "$DB_NAME" --file="$SQL_PATH" --remote
+
+      # SECRET. English only, and only for the slugs of this file (the gate refused unless the extractor's own slug pattern finds exactly them).
+      # The extractor deletes and re-inserts chart rows per article; the backup above includes the charts table for those slugs.
+      - name: Extract charts (English only)
+        id: charts
+        if: ${{ inputs.phase == 'seed' && inputs.language == 'en' && steps.write.outcome == 'success' }}
+        env:
+          SOURCE_FILE: ${{ inputs.sql_file }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/extract-charts.js
+
+      # SECRET. Reads the rows back. The run FAILS unless every article of the file is live with exactly the file's values, then records the
+      # after-state the restore guard will compare against.
+      - name: Read after-state and verify
+        id: after
+        if: ${{ inputs.phase == 'seed' && steps.write.outcome == 'success' }}
+        env:
+          WORK: ${{ runner.temp }}/pilot
+          DB_NAME: ${{ steps.guard.outputs.db_name }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          wrangler d1 execute "$DB_NAME" --remote --json --file="$WORK/preflight-query.sql" > "$WORK/after-preflight.json"
+          node scripts/preflight-slugs.js check "$LANGUAGE" "$SQL_FILE" "$WORK/after-preflight.json" | tee "$WORK/after-preflight.txt"
+          grep -qx 'status=applied' "$WORK/after-preflight.txt"
+          wrangler d1 execute "$DB_NAME" --remote --json --file="$WORK/backup-query.sql" > "$WORK/after.json"
+          node scripts/rollback.js snapshot "$LANGUAGE" "$SQL_FILE" "$WORK/after.json" "$WORK/backup" --commit "$EXPECTED_SHA"
+
+      - name: Write receipt (holds no secret)
+        id: receipt
+        if: ${{ always() }}
+        env:
+          WORK: ${{ runner.temp }}/pilot
+          RUNNER_OS: ${{ runner.os }}
+          OUT_GUARD: ${{ steps.guard.outcome }}
+          OUT_WRANGLER: ${{ steps.wrangler.outcome }}
+          OUT_BEFORE: ${{ steps.before.outcome }}
+          OUT_BACKUP: ${{ steps.backup.outcome }}
+          OUT_GATE: ${{ steps.gate.outcome }}
+          OUT_WRITE: ${{ steps.write.outcome }}
+          OUT_CHARTS: ${{ steps.charts.outcome }}
+          OUT_AFTER: ${{ steps.after.outcome }}
+        run: node scripts/pilot-guard.js finalize
+
+      - name: Upload receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: seed-pilot-receipt
+          path: ${{ runner.temp }}/pilot/out/receipt.json
+          if-no-files-found: error
+
+      - name: Upload backup files
+        if: ${{ always() && inputs.phase != 'check' }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: seed-pilot-backup
+          path: ${{ runner.temp }}/pilot/backup/
+          if-no-files-found: ignore
