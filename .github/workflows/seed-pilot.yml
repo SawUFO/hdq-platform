@@ -121,10 +121,10 @@ jobs:
           set -euo pipefail
           mkdir -p "$WORK"
           node scripts/preflight-slugs.js query "$LANGUAGE" "$SQL_FILE" > "$WORK/preflight-query.sql"
-          wrangler d1 execute "$DB_NAME" --remote --json --file="$WORK/preflight-query.sql" > "$WORK/preflight.json"
+          wrangler d1 execute "$DB_NAME" --remote --json --command "$(cat "$WORK/preflight-query.sql")" > "$WORK/preflight.json"
           node scripts/preflight-slugs.js check "$LANGUAGE" "$SQL_FILE" "$WORK/preflight.json" | tee "$WORK/preflight.txt"
           node scripts/rollback.js query "$LANGUAGE" "$SQL_FILE" > "$WORK/backup-query.sql"
-          wrangler d1 execute "$DB_NAME" --remote --json --file="$WORK/backup-query.sql" > "$WORK/before.json"
+          wrangler d1 execute "$DB_NAME" --remote --json --command "$(cat "$WORK/backup-query.sql")" > "$WORK/before.json"
 
       - name: Build and verify backup (holds no secret)
         id: backup
@@ -178,10 +178,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          wrangler d1 execute "$DB_NAME" --remote --json --file="$WORK/preflight-query.sql" > "$WORK/after-preflight.json"
+          wrangler d1 execute "$DB_NAME" --remote --json --command "$(cat "$WORK/preflight-query.sql")" > "$WORK/after-preflight.json"
           node scripts/preflight-slugs.js check "$LANGUAGE" "$SQL_FILE" "$WORK/after-preflight.json" | tee "$WORK/after-preflight.txt"
           grep -qx 'status=applied' "$WORK/after-preflight.txt"
-          wrangler d1 execute "$DB_NAME" --remote --json --file="$WORK/backup-query.sql" > "$WORK/after.json"
+          wrangler d1 execute "$DB_NAME" --remote --json --command "$(cat "$WORK/backup-query.sql")" > "$WORK/after.json"
           node scripts/rollback.js snapshot "$LANGUAGE" "$SQL_FILE" "$WORK/after.json" "$WORK/backup" --commit "$EXPECTED_SHA"
 
       - name: Write receipt (holds no secret)
