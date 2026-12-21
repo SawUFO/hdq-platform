@@ -265,7 +265,7 @@ export const FR_DESK_PAGE = {
   allDesks:      'Toutes les sections',
   browseArchive: 'Parcourir les archives',
   pageTitle:     (d) => `HDQ \u2014 ${d}`,
-  metaDescription: (d) => `${d} \u2014 analyse quotidienne pour les conseillers canadiens et les incidences sur les portefeuilles canadiens.`,
+  metaDescription: (d) => `${d} \u2014 analyse pour les conseillers canadiens et les incidences sur les portefeuilles canadiens.`,
 };
 
 // ── Archive page ────────────────────────────────────────────────────────────
@@ -347,13 +347,13 @@ export const FR_ARTICLE = {
 export const FR_ABOUT = {
   publishedIn:   'Intelligence financière canadienne',
   heroTitle:     'Une information financière indépendante.',
-  heroSub:       'Cinq sections éditoriales et un Fil quotidien, consacrés aux marchés, à l’économie, à la fiscalité et au patrimoine canadiens.',
+  heroSub:       'Des sections éditoriales et un Fil quotidien, consacrés aux marchés, à l’économie, à la fiscalité et au patrimoine canadiens.',
   readToday:     'Lire l’édition du jour',
   institutional: 'Solutions institutionnelles',
 
   sectionPublication: 'La publication',
   cardNews:      { num: '01 / Nouvelles', name: 'Le sommaire quotidien',
-    desc: 'Cinq sections — Marchés, Géopolitique, Économie, Fiscalité et patrimoine, et Comportement — publiées avant 7\u00a0h, heure de l’Est, chaque jour de semaine.',
+    desc: 'Marchés, Géopolitique, Économie, Fiscalité et patrimoine, et Comportement.',
     link: 'Le sommaire du jour' },
   cardLearning:  { num: '02 / Formation', name: 'Perfectionnement professionnel',
     desc: 'Aperçu d’un concept de ressources de formation pour conseillers.',

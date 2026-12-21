@@ -285,7 +285,7 @@ ${membershipFooterBand('en')}`;
   return htmlResponse(pageShell(body, {
     title: 'HDQ Chart Gallery',
     canonical: 'https://hdq.ca/charts',
-    metaDescription: "HDQ's chart gallery: original charts from the daily Canadian financial news briefing, covering markets, the economy, rates, tax and investor behaviour.",
+    metaDescription: "HDQ's chart gallery: original charts covering markets, the economy, rates, tax and investor behaviour.",
     activePage: 'charts',
     activeDesk: 'charts',
     issueNo: await getIssueNo(env),

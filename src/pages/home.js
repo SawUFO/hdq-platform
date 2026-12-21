@@ -187,7 +187,7 @@ export async function renderHome(env) {
     <div style="max-width:580px;">
       <div class="hero-eyebrow">${fr ? FR_ABOUT.publishedIn : 'Canadian Financial Intelligence'}</div>
       <h1>${fr ? FR_ABOUT.heroTitle : 'Independent financial intelligence.'}</h1>
-      <p class="hero-sub">${fr ? FR_ABOUT.heroSub : 'HDQ produces financial analysis with a focus on Canadian wealth management: five editorial desks and a Daily Thread covering Canadian markets, the economy, tax and wealth.'}</p>
+      <p class="hero-sub">${fr ? FR_ABOUT.heroSub : 'HDQ produces financial analysis with a focus on Canadian wealth management: editorial desks and a Daily Thread covering Canadian markets, the economy, tax and wealth.'}</p>
       <div class="hero-actions">
         <a href="${home}" class="btn-primary">${fr ? FR_ABOUT.readToday : "Read today's edition"}</a>
         <a href="${institutionalHref(lang)}" class="btn-ghost">${COPY[fr ? 'fr' : 'en'].institutionalLabel}</a>
@@ -203,7 +203,7 @@ export async function renderHome(env) {
       <div class="division-number">${fr ? FR_ABOUT.cardNews.num : '01 / News'}</div>
       <div class="division-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8z"/></svg></div>
       <div class="division-name">${fr ? FR_ABOUT.cardNews.name : 'The Daily Briefing'}</div>
-      <div class="division-desc">${fr ? FR_ABOUT.cardNews.desc : `Five desks — Market, Geopolitical, Economy, Tax &amp; Wealth, and Behavioural — published by 7 a.m. Eastern every weekday.`}</div>
+      <div class="division-desc">${fr ? FR_ABOUT.cardNews.desc : `Market, Geopolitical, Economy, Tax &amp; Wealth, and Behavioural.`}</div>
       <div class="division-link">${fr ? FR_ABOUT.cardNews.link : "Today's briefing"} &rarr;</div>
     </a>
 ${fr ? '' : `    <a href="${fr ? FR_STATIC.fundIntel : '/fund-intel'}" class="division-card">
@@ -268,7 +268,7 @@ ${membershipFooterBand(lang)}`;
     extraStyle: HOME_CSS + '\n.division-grid { grid-template-columns: repeat(auto-fit,minmax(240px,1fr)); }',
     // Self-canonical in both editions — French build brief §8.
     extraHead: `
-<meta name="description" content="${fr ? 'HDQ publie de l’information financière indépendante. Cinq sections éditoriales et un Fil quotidien. Les institutions peuvent obtenir une licence pour le contenu de HDQ, sous leur marque ou avec mention de HDQ.' : 'HDQ publishes independent financial intelligence. Five editorial desks plus a Daily Thread. Institutions may license HDQ content under their own brand or with HDQ attribution.'}">
+<meta name="description" content="${fr ? 'HDQ publie de l’information financière indépendante. Les institutions peuvent obtenir une licence pour le contenu de HDQ, sous leur marque ou avec mention de HDQ.' : 'HDQ publishes independent financial intelligence. Institutions may license HDQ content under their own brand or with HDQ attribution.'}">
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="${fr ? `https://hdq.ca/fr/${FR_ROUTES.about}` : 'https://hdq.ca/about'}">`,
     lang,

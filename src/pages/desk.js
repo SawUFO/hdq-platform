@@ -80,7 +80,7 @@ ${subscribeFooterBand(lang)}`;
     // Self-canonical in both editions — French build brief §8.
     canonical: `https://hdq.ca${deskHref(desk, lang)}`,
     metaDescription: fr ? FR_DESK_PAGE.metaDescription(deskTitle)
-      : `HDQ ${deskTitle} Desk: daily analysis for Canadian financial advisors and the Canadian portfolio implications behind the day's ${deskTitle.toLowerCase()} story.`,
+      : `HDQ ${deskTitle} Desk: analysis for Canadian financial advisors and the Canadian portfolio implications.`,
     robots: 'index, follow',
     extraStyle: PAGE_CSS,
     lang,

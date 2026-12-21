@@ -136,7 +136,7 @@ export async function renderFeed(env) {
   <title>HDQ Publishing Canada</title>
   <link>${ORIGIN}/</link>
   <atom:link href="${ORIGIN}/feed.xml" rel="self" type="application/rss+xml"/>
-  <description>A daily financial intelligence briefing for Canadian financial advisors. Five editorial desks plus a Daily Thread, published every weekday.</description>
+  <description>A daily financial intelligence briefing for Canadian financial advisors.</description>
   <language>en-ca</language>
   <copyright>Copyright 2026 HDQ Publishing Canada</copyright>
   <lastBuildDate>${articles.length ? rfc822(articles[0].published_at) : new Date().toUTCString()}</lastBuildDate>
