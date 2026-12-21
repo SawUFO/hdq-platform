@@ -1,4 +1,5 @@
 name: Seed D1 Articles
+run-name: 'English ${{ inputs.preflight_only && ''preflight'' || ''seed'' }} · ${{ inputs.sql_file }}'
 
 on:
   workflow_dispatch:
@@ -8,6 +9,10 @@ on:
         required: true
       allow_future:
         description: 'Tick only to schedule an article with a future published_at (it leads the front page once its time arrives)'
+        type: boolean
+        default: false
+      preflight_only:
+        description: 'Validate the English SQL file without publishing it'
         type: boolean
         default: false
 
@@ -32,9 +37,11 @@ jobs:
         run: node scripts/validate-seed.js en "$SQL_FILE" $( [ "$ALLOW_FUTURE" = "true" ] && echo --allow-future )
 
       - name: Install Wrangler
+        if: ${{ !inputs.preflight_only }}
         run: npm install -g wrangler
 
       - name: Execute SQL against D1
+        if: ${{ !inputs.preflight_only }}
         run: wrangler d1 execute hdq-articles --file="scripts/daily/$SQL_FILE" --remote
         env:
           SQL_FILE: ${{ github.event.inputs.sql_file }}
@@ -42,11 +49,13 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       - name: Notify IndexNow
+        if: ${{ !inputs.preflight_only }}
         env:
           SQL_FILE: ${{ github.event.inputs.sql_file }}
         run: node scripts/indexnow-notify.js "scripts/daily/$SQL_FILE"
 
   extract:
+    if: ${{ !inputs.preflight_only }}
     needs: seed
     runs-on: ubuntu-latest
     steps:
