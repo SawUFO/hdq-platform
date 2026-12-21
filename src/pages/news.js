@@ -134,29 +134,15 @@ export async function renderNews(env, authed = true) {
   const lang = env.LANG || 'en';
   const fr = lang === 'fr';
 
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date());
-  const morningSlug = `${today.replaceAll('-', '/')}/c7101-a[123]-*`;
-
-  // Keep today's Morning Edition together in its published rank order.
-  // When there is no Morning Edition, the three newest stories lead.
+  // Divide one newest-first feed in the order the sections appear on mobile.
   const { results: stories = [] } = await env.DB.prepare(`
     SELECT * FROM articles
-    ORDER BY CASE WHEN article_type = 'article' AND slug GLOB ? THEN 0 ELSE 1 END,
-      published_at DESC, slug
+    ORDER BY published_at DESC, id DESC
     LIMIT 17
-  `).bind(morningSlug).all();
+  `).all();
   const [hero, ...subs] = stories.slice(0, 3);
-  const remaining = stories.slice(3);
-  const sameDay = remaining.filter(story => story.published_at.slice(0, 10) === today);
-  const featuredUpdates = sameDay.slice(0, 9);
-  const updateSlugs = new Set(featuredUpdates.map(story => story.slug));
-  const otherStories = remaining.filter(story => !updateSlugs.has(story.slug));
-  // Recent News sits above the sidebar on mobile. Put same-day updates there
-  // first and use the remaining stories once across Flash and Recent News.
-  const flash = otherStories.slice(0, 5);
-  const recent = [...featuredUpdates, ...otherStories.slice(5)].slice(0, 9);
+  const recent = stories.slice(3, 12);
+  const flash = stories.slice(12);
 
   const trendingRows = await env.DB.prepare(`
     SELECT tags FROM articles ORDER BY published_at DESC LIMIT 20
