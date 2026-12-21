@@ -17,24 +17,49 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Select approval files changed by this push
+        id: approvals
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && "$BEFORE" != 0000000000000000000000000000000000000000 ]]
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+          fi
+          list="$RUNNER_TEMP/hdq-changed-heroes"
+          git diff --name-only --no-renames --diff-filter=AMT -z "$BEFORE" "$GITHUB_SHA" -- ':(glob)approved-heroes/*.jpg.b64' > "$list"
+          if [[ -s "$list" ]]; then
+            echo 'has_files=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'No approved hero files changed in this push.'
+          fi
       - uses: actions/setup-node@v4
+        if: steps.approvals.outputs.has_files == 'true'
         with:
           node-version: '22'
       - name: Install Wrangler and JPEG validator
+        if: steps.approvals.outputs.has_files == 'true'
         run: |
           npm install --global wrangler
           npm install --prefix "$RUNNER_TEMP/hdq-image-check" --no-audit --no-fund sharp@0.35.5
       - name: Upload approved JPEGs
+        if: steps.approvals.outputs.has_files == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         shell: bash
         run: |
-          shopt -s nullglob
+          set -euo pipefail
           image=$(mktemp)
           live=$(mktemp)
           trap 'rm -f "$image" "$live"' EXIT
-          for source in approved-heroes/*.jpg.b64; do
+          while IFS= read -r -u 3 -d '' source; do
+            if [[ ! -f "$source" || -L "$source" ]]; then
+              echo "Expected a regular approval file: $source" >&2
+              exit 1
+            fi
             name=${source##*/}
             name=${name%.b64}
             if [[ ! "$name" =~ ^(behaviour|tax|economy|geo|market|thread|weekend)-[0-9]+\.jpg$ && ! "$name" =~ ^month-(january|february|march|april|may|june|july|august|september|october|november|december)-[0-9]{4}\.jpg$ ]]; then
@@ -106,4 +131,4 @@ jobs:
               exit 1
             fi
             echo "Verified: $url"
-          done
+          done 3< "$RUNNER_TEMP/hdq-changed-heroes"
