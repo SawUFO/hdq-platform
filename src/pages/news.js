@@ -134,39 +134,29 @@ export async function renderNews(env, authed = true) {
   const lang = env.LANG || 'en';
   const fr = lang === 'fr';
 
-  const heroRow = await env.DB.prepare(`
-    SELECT * FROM articles
-    ORDER BY published_at DESC
-    LIMIT 1
-  `).first();
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  const morningSlug = `${today.replaceAll('-', '/')}/c7101-a[123]-*`;
 
-  const subRows = await env.DB.prepare(`
+  // Keep today's Morning Edition together in its published rank order.
+  // When there is no Morning Edition, the three newest stories lead.
+  const { results: stories = [] } = await env.DB.prepare(`
     SELECT * FROM articles
-    WHERE slug != ?
-    ORDER BY published_at DESC
-    LIMIT 2
-  `).bind(heroRow?.slug || '').all();
-
-  // Every story on the page appears once. Sections draw from one list, newest
-  // first: lead story, the two cards under it, then Flash News (the next five),
-  // then Recent News (the next nine). Flash used to re-query the five newest
-  // articles outright, which repeated the lead and cards in the sidebar.
-  const flashRows = await env.DB.prepare(`
-    SELECT * FROM articles
-    WHERE slug NOT IN (?, ?, ?)
-    ORDER BY published_at DESC
-    LIMIT 5
-  `).bind(...pad3([heroRow?.slug, ...(subRows.results || []).map(r => r.slug)])).all();
-
-  const usedSlugs = [heroRow?.slug, ...(subRows.results || []).map(r => r.slug),
-    ...(flashRows.results || []).map(r => r.slug)].filter(Boolean);
-  const placeholders = usedSlugs.map(() => '?').join(',');
-  const recentRows = await env.DB.prepare(`
-    SELECT * FROM articles
-    WHERE slug NOT IN (${placeholders || "'__none__'"})
-    ORDER BY published_at DESC
-    LIMIT 9
-  `).bind(...usedSlugs).all();
+    ORDER BY CASE WHEN article_type = 'article' AND slug GLOB ? THEN 0 ELSE 1 END,
+      published_at DESC, slug
+    LIMIT 17
+  `).bind(morningSlug).all();
+  const [hero, ...subs] = stories.slice(0, 3);
+  const remaining = stories.slice(3);
+  const sameDay = remaining.filter(story => story.published_at.slice(0, 10) === today);
+  const featuredUpdates = sameDay.slice(0, 9);
+  const updateSlugs = new Set(featuredUpdates.map(story => story.slug));
+  const otherStories = remaining.filter(story => !updateSlugs.has(story.slug));
+  // Recent News sits above the sidebar on mobile. Put same-day updates there
+  // first and use the remaining stories once across Flash and Recent News.
+  const flash = otherStories.slice(0, 5);
+  const recent = [...featuredUpdates, ...otherStories.slice(5)].slice(0, 9);
 
   const trendingRows = await env.DB.prepare(`
     SELECT tags FROM articles ORDER BY published_at DESC LIMIT 20
@@ -179,11 +169,6 @@ export async function renderNews(env, authed = true) {
   // Vol/No comes from the English database on both editions — see getIssueNo.
   // articleCount stays local: the sidebar is describing this archive's contents.
   const issueNo = await getIssueNo(env);
-
-  const hero = heroRow;
-  const subs = subRows.results || [];
-  const recent = recentRows.results || [];
-  const flash = flashRows.results || [];
 
   const heroHtml = hero ? renderHeroCard(hero, true, lang) : '';
   const subHtml = subs.length ? `<div class="sub-grid">${subs.map(a => renderSubCard(a, true, lang)).join('')}</div>` : '';
@@ -358,13 +343,6 @@ function renderSidebar(flash, trendingTags, articleCount, lang = 'en') {
   <a href="${archiveUrl('', lang)}" style="font-size:13px;color:var(--navy-700);font-weight:600;">${fr ? FR_NEWS.consultArchive : 'View the archive'}</a>
   <p style="font-size:12px;color:var(--n600);line-height:1.5;margin-top:6px;">${fr ? FR_NEWS.editionsOnFile(articleCount) : `${articleCount} editions on file. Search by desk, topic, or date.`}</p>
 </div>`;
-}
-
-// Pads a slug list to exactly three entries so the SQL placeholders stay fixed.
-function pad3(slugs) {
-  const out = slugs.filter(Boolean).slice(0, 3);
-  while (out.length < 3) out.push('__none__');
-  return out;
 }
 
 export function membershipFooterBand(lang = 'en') {
