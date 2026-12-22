@@ -34,7 +34,7 @@ export const CFG = {
   DRAFT_DAYS: 7,                       // an unshared draft is deleted after this
   TRASH_DAYS: 30,                      // an article the owner deleted is kept privately this long, then removed for good
   DEDUPE_HOURS: 24,                    // same topic within this long reuses a shared article
-  WORDS: { min: 480, target: 650, max: 850 },   // the archive's median daily article is 650 words of prose (middle 80%: 480 to 920)
+  WORDS: { min: 480, target: 650, max: 920 },   // the archive's median daily article is 650 words of prose; its middle 80% run 480 to 920
   // Rough prices for the spend estimate only (USD): tokens per million, one search.
   PRICE: { in: 3, out: 15, search: 0.01 },
   BLOCKED_DOMAINS: ['reddit.com', 'quora.com', 'x.com', 'twitter.com', 'facebook.com', 'instagram.com',
@@ -222,6 +222,8 @@ const BANNED = [
   [/!/, 'exclamation mark'],
   [/\u2014/, 'em dash'],
 ];
+// Banned wording that can simply be cut or reworded; the others (advice, vague attribution) mean the reporting is wrong.
+const EDITABLE = new Set(['em dash', 'exclamation mark', 'filler phrase']);
 const withoutQuotes = s => s.replace(/“[^”]*”/g, ' ').replace(/"[^"\n]*"/g, ' ');
 const longQuote = s => [...s.matchAll(/“([^”]+)”|"([^"\n]+)"/g)].some(m => (m[1] || m[2]).trim().split(/\s+/).length > 12);
 
@@ -292,21 +294,24 @@ const ABOUT_HEAD = /^about\s+(?!\$?\d|half\b|a (?:third|quarter|fifth|dozen)\b|(
 export function check(f0, dg, words = CFG.WORDS, topic = '') {
   // Fields from an article written before these rules existed lack the new ones; read them as "no chart", "market".
   const f = { kind: 'market', subject: '', subjectError: false, nonIndependent: [], chart: null, chartError: 'the article has no <chart>', handCounts: [], unresolved: [], ...f0 };
-  const hard = [], soft = [];
-  if (!f.title || f.title.length < 30 || f.title.length > 160) hard.push(`headline is ${f.title.length} characters; it must be 30 to 160`);
-  if (/\?\s*$/.test(f.title)) hard.push('headline is a question');
-  if (!f.dek || f.dek.length < 100 || f.dek.length > 420) hard.push(`standfirst is ${f.dek.length} characters; it must be 100 to 420`);
+  const hard = [], soft = [], mech = [];
+  // Failures an editor can put right without new reporting (length, punctuation, stating the chart's figures). The rest need new facts.
+  const edit = (...ms) => { for (const m of ms) { hard.push(m); mech.push(m); } };
+  if (!f.title || f.title.length < 30 || f.title.length > 160) edit(`headline is ${f.title.length} characters; it must be 30 to 160`);
+  if (/\?\s*$/.test(f.title)) edit('headline is a question');
+  if (!f.dek || f.dek.length < 100 || f.dek.length > 420) edit(`standfirst is ${f.dek.length} characters; it must be 100 to 420`);
   if (f.brief.length < 4 || f.brief.length > 6 || f.brief.some(b => !b.lead || !b.rest)) hard.push('the brief needs 4 to 6 items, each with a lead sentence and a second sentence');
   const w = countWords(f.body);
-  if (w < words.min || w > words.max) hard.push(`body is ${w} words; it must be ${words.min} to ${words.max}`);
+  if (w > words.max) edit(`body is ${w} words; it must be ${words.min} to ${words.max}`);
+  else if (w < words.min) hard.push(`body is ${w} words; it must be ${words.min} to ${words.max}`);
   const heads = (f.body.match(/^#{2,3}\s+\S/gm) || []).length;
-  if (heads < 2 || heads > 6) hard.push(`body has ${heads} section headings; it needs 2 to 5`);
+  if (heads < 2 || heads > 6) edit(`body has ${heads} section headings; it needs 2 to 5`);
   if (f.numbers.length < 3) hard.push('three or four key numbers are required');
   const all = [f.title, f.dek, ...f.brief.map(b => `${b.lead} ${b.rest}`), f.body, ...f.numbers.map(n => n.label)].join('\n');
   const bare = withoutQuotes(all);
-  for (const [re, why] of BANNED) if (re.test(why === 'em dash' ? all : bare)) hard.push(`not allowed: ${why}`);
-  if (/[<>]/.test([f.title, f.dek, ...f.brief.map(b => `${b.lead} ${b.rest}`), ...f.numbers.map(n => `${n.value} ${n.label}`)].join('\n'))) hard.push('angle brackets are not allowed in the headline, standfirst, brief or key numbers');
-  if (longQuote(all)) hard.push('a quotation is longer than 12 words');
+  for (const [re, why] of BANNED) if (re.test(why === 'em dash' ? all : bare)) { const m = `not allowed: ${why}`; if (EDITABLE.has(why)) edit(m); else hard.push(m); }
+  if (/[<>]/.test([f.title, f.dek, ...f.brief.map(b => `${b.lead} ${b.rest}`), ...f.numbers.map(n => `${n.value} ${n.label}`)].join('\n'))) edit('angle brackets are not allowed in the headline, standfirst, brief or key numbers');
+  if (longQuote(all)) edit('a quotation is longer than 12 words');
   if (dg.domains.size < 2) hard.push(`only ${dg.domains.size} distinct cited source${dg.domains.size === 1 ? '' : 's'}; at least 2 are required`);
   const ind = independence(dg.cites, f, topic);
   if (ind.independent < 2) hard.push(`only ${ind.independent} cited source${ind.independent === 1 ? ' is' : 's are'} independent of ${f.kind === 'market' ? 'whoever issued them' : 'the firm'} (press releases, wire copies, a firm's own pages and copies of them count as the firm's own${ind.flagged.size ? '; set aside: ' + [...ind.flagged].slice(0, 4).map(([u, why]) => `${hostOf(u)} (${why})`).join(', ') : ''}); at least 2 are required`);
@@ -316,20 +321,20 @@ export function check(f0, dg, words = CFG.WORDS, topic = '') {
     const m = sentence.match(PROMO_ALWAYS); if (m) promo.add(`promotional wording ("${m[0].toLowerCase()}")`);
     const g = sentence.match(FIRM_SUPERLATIVE); if (g && !ATTRIBUTION.test(sentence)) promo.add(`a superlative about a firm stated as fact ("${g[0].toLowerCase()}"); attribute it to the firm or leave it out`);
   }
-  hard.push(...promo);
-  for (const h of f.body.matchAll(/^#{2,3}\s+(.+)$/gm)) if (ABOUT_FIRM.test(h[1]) || ABOUT_HEAD.test(h[1].trim())) hard.push(`a section about the firm itself ("${h[1].slice(0, 40)}") is not allowed`);
+  edit(...promo);
+  for (const h of f.body.matchAll(/^#{2,3}\s+(.+)$/gm)) if (ABOUT_FIRM.test(h[1]) || ABOUT_HEAD.test(h[1].trim())) edit(`a section about the firm itself ("${h[1].slice(0, 40)}") is not allowed`);
   if (f.subjectError) hard.push('the <subject> tag must read market, firm: Name or product: Name');
   // The chart, and the counts that come from it.
   if (f.chartError) hard.push(f.chartError);
-  else if (f.chart) hard.push(...chartGrounding(f.chart, [f.title, f.dek, ...f.brief.map(b => `${b.lead} ${b.rest}`), f.body, ...f.numbers.map(n => `${n.value} ${n.label}`)].join('\n')));
-  if (f.unresolved.length) hard.push(`placeholder${f.unresolved.length > 1 ? 's' : ''} that cannot be filled: ${f.unresolved.map(k => `{{${k}}}`).join(', ')}; the ones available are ${PLACEHOLDERS.map(p => `{{${p}}}`).join(' ')} (up and down only for a compare chart)`);
-  if (f.handCounts.length) hard.push(`a count of the chart's ${f.chart?.noun || 'rows'} is written by hand ("${f.handCounts.join('", "')}"); use {{rows}}, {{zero}}, {{positive}}, {{negative}}, {{up}} or {{down}} so the code counts them`);
+  else if (f.chart) edit(...chartGrounding(f.chart, [f.title, f.dek, ...f.brief.map(b => `${b.lead} ${b.rest}`), f.body, ...f.numbers.map(n => `${n.value} ${n.label}`)].join('\n')));
+  if (f.unresolved.length) edit(`placeholder${f.unresolved.length > 1 ? 's' : ''} that cannot be filled: ${f.unresolved.map(k => `{{${k}}}`).join(', ')}; the ones available are ${PLACEHOLDERS.map(p => `{{${p}}}`).join(' ')} (up and down only for a compare chart)`);
+  if (f.handCounts.length) edit(`a count of the chart's ${f.chart?.noun || 'rows'} is written by hand ("${f.handCounts.join('", "')}"); use {{rows}}, {{zero}}, {{positive}}, {{negative}}, {{up}} or {{down}} so the code counts them`);
   // Soft: figures that do not appear in anything the model cited. The checker is told; it does not fail the piece.
   const pool = (dg.cites.flatMap(c => [c.title, ...c.cited]).join(' ') + ' ' + topic).replace(/[$,]/g, '');
   const missing = [...figuresIn(all)].filter(x => !pool.includes(x));
   if (missing.length) soft.push(`figures not found in any cited passage: ${missing.slice(0, 12).join(', ')}`);
   if (!dg.cites.length) soft.push('the text carries no citations');
-  return { hard, soft };
+  return { hard, soft, mech };
 }
 
 // ── Assemble the article record the site renders ────────────────────────────────────────────────
@@ -443,6 +448,45 @@ Reply in exactly one of these ways.
 3. <verdict>FAIL</verdict><problems>why</problems> if the article cannot be made accurate from the pages you read.`;
 }
 
+// ── The editing pass, and what a reader is told when an article does not make it ──────────────────
+export const MSG_RELIABLE = "HDQ couldn't write a reliable article on this one. Try a more specific or different topic.";   // only when the fact-check says no
+export const MSG_CHECKS = "That one didn't pass HDQ's checks. Try it again, or try a different topic.";                      // a house rule did
+export const MSG_TOGETHER = "That one didn't come together. Try it again, or try a different topic.";                       // the checker gave nothing usable
+
+const ARTICLE_TAGS = ['subject', 'title', 'dek', 'brief', 'body', 'numbers', 'chart', 'non_independent', 'tags'];
+// The article as the model last wrote it (placeholders intact), without any verdict or notes around it.
+export const articleXml = text => ARTICLE_TAGS.map(t => { const v = tagText(text, t); return v ? `<${t}>\n${v}\n</${t}>` : ''; }).filter(Boolean).join('\n');
+
+export function repairUser(article, problems, words = CFG.WORDS) {
+  const aim = Math.round((words.target + words.max) / 20) * 10;
+  return `The article below has already been fact-checked against its sources. An automatic check then found only these editing problems:
+${problems.map(p => `- ${p}`).join('\n')}
+
+Make the smallest edit that fixes every one of them, and change nothing else.
+- Add no fact, figure, name, source, date or quotation that is not already in the article or its <chart>. Every number in your version must already appear in the article or in the chart.
+- To state a chart figure, use the chart's own number in the chart's own units, in a sentence that already belongs there.
+- To shorten, cut the least important sentences and trim paragraphs. Keep what the headline, the brief and the key numbers rely on, and keep 2 to 5 sections with ## headings. Aim for about ${aim} words in the body (it must be ${words.min} to ${words.max}).
+- Copy <subject>, <chart>, <non_independent> and <tags> back exactly as they are. Keep every {{placeholder}} exactly as written.
+- No em dashes, no exclamation marks and no quotation longer than 12 words.
+
+Reply with the complete corrected article in the same tags (subject, title, dek, brief, body, numbers, chart, non_independent, tags) and nothing else: no verdict and no notes.
+
+${article}`;
+}
+
+// An edited article may change wording and length and nothing else: same chart, subject and source list, and no figure
+// that was not already in the article the checker passed.
+export function repairProblem(before, after) {
+  if (!after.title || !after.body) return 'it returned no article';
+  if (JSON.stringify(after.chart) !== JSON.stringify(before.chart)) return 'it changed the chart';
+  if (after.kind !== before.kind || after.subject !== before.subject) return 'it changed what the article is about';
+  if (JSON.stringify(after.nonIndependent) !== JSON.stringify(before.nonIndependent)) return 'it changed the list of non-independent sources';
+  const text = f => [f.title, f.dek, ...f.brief.map(b => `${b.lead} ${b.rest}`), f.body, ...f.numbers.map(n => `${n.value} ${n.label}`)].join('\n');
+  const had = figuresIn(text(before) + '\n' + JSON.stringify(before.chart));
+  const added = [...figuresIn(text(after))].filter(x => !had.has(x));
+  return added.length ? `it added figures that were not in the checked article (${added.slice(0, 5).join(', ')})` : '';
+}
+
 // ── Claude ──────────────────────────────────────────────────────────────────────────────────────
 const sumUsage = (a, u) => {
   a.in += (u?.input_tokens || 0) + (u?.cache_creation_input_tokens || 0) + (u?.cache_read_input_tokens || 0);
@@ -488,7 +532,7 @@ export function createRn(deps = {}) {
       const msgs = [`{"role":"user","content":${JSON.stringify(user)}}`];
       if (conv) msgs.push(`{"role":"assistant","content":${conv}}`, `{"role":"user","content":${JSON.stringify(followup)}}`);
       if (acc.length) msgs.push(`{"role":"assistant","content":${JSON.stringify(acc)}}`);
-      const body = `{"model":${JSON.stringify(model)},"max_tokens":${maxTokens},"system":${JSON.stringify(system)},"tools":${JSON.stringify(tools)},"messages":[${msgs.join(',')}]}`;
+      const body = `{"model":${JSON.stringify(model)},"max_tokens":${maxTokens},"system":${JSON.stringify(system)},${tools?.length ? `"tools":${JSON.stringify(tools)},` : ''}"messages":[${msgs.join(',')}]}`;
       const data = await anthropic(env, body);
       acc.push(...(data.content || []));
       sumUsage(usage, data.usage);
@@ -587,7 +631,7 @@ export function createRn(deps = {}) {
       if (f.refuse) throw fail('refused', f.refuse.slice(0, 240));
       if (!dg.results.length) throw fail('unreliable', 'No current sources turned up for that. Try a more specific topic.', dg.errors.join(','));
       const c = check(f, dg, CFG.WORDS, job.topic);
-      job.candidate = { fields: f, soft: c.soft, hard: c.hard, usage: turn.usage, digest: { cites: dg.cites, domains: [...dg.domains], searches: dg.searches.length } };
+      job.candidate = { fields: f, soft: c.soft, hard: c.hard, usage: turn.usage, raw: dg.text, digest: { cites: dg.cites, domains: [...dg.domains], searches: dg.searches.length } };
       job.status = 'written'; job.updated = d.now();
       await env.INDEX.put(`rn/j/${job.id}.conv.json`, JSON.stringify(turn.blocks));
       await putJson(env, `rn/j/${job.id}.json`, job);
@@ -615,24 +659,37 @@ export function createRn(deps = {}) {
       await bump(env, job.day, u => { u.in += turn.usage.in; u.out += turn.usage.out; u.searches += turn.usage.searches; u.usd = +(u.usd + estimateUsd(turn.usage)).toFixed(4); });
       const vd = digest(turn.blocks);
       const verdict = (tagText(vd.text, 'verdict') || '').toUpperCase();
-      if (verdict === 'FAIL') throw fail('unreliable', "HDQ couldn't write a reliable article on this one. Try a more specific or different topic.", tagText(vd.text, 'problems').slice(0, 300));
-      let fields = job.candidate.fields, evidence = null;
+      if (verdict === 'FAIL') throw fail('unreliable', MSG_RELIABLE, tagText(vd.text, 'problems').slice(0, 300));
+      let fields = job.candidate.fields, raw = job.candidate.raw || '';
       if (verdict === 'FIX') {
         const fixed = parseFields(vd.text);
-        if (!fixed.title || !fixed.body) throw fail('unreliable', "HDQ couldn't write a reliable article on this one. Try a more specific or different topic.", 'the checker returned no corrected article');
-        fields = fixed;
-      } else if (verdict !== 'PASS') throw fail('unreliable', "HDQ couldn't write a reliable article on this one. Try a more specific or different topic.", 'the checker gave no verdict');
+        if (!fixed.title || !fixed.body) throw fail('unreliable', MSG_TOGETHER, 'the checker returned no corrected article');
+        fields = fixed; raw = vd.text;
+      } else if (verdict !== 'PASS') throw fail('unreliable', MSG_TOGETHER, 'the checker gave no verdict');
       // Sources: what was cited when writing plus anything cited when checking, first appearance first.
       const wd = job.candidate.digest;
       const merged = { cites: [...wd.cites], domains: new Set(wd.domains) };
       for (const cv of vd.cites) if (!merged.cites.some(x => x.url === cv.url)) { merged.cites.push(cv); merged.domains.add(registrable(hostOf(cv.url))); }
-      const final = check(fields, merged, CFG.WORDS, job.topic);
-      if (final.hard.length) throw fail('unreliable', "HDQ couldn't write a reliable article on this one. Try a more specific or different topic.", final.hard.join('; ').slice(0, 300));
+      let final = check(fields, merged, CFG.WORDS, job.topic);
+      // Only editing problems left (too long, a chart figure not stated, punctuation): one short pass with no searching,
+      // not the loss of an article that has been fact-checked. It may change wording and length and nothing else.
+      const extra = { in: 0, out: 0, searches: 0 };
+      let repaired = false;
+      if (final.hard.length && raw && final.hard.every(h => final.mech.includes(h))) {
+        const fix = await runTurn(env, { model: env.RN_MODEL || CFG.MODEL, system: writerSystem(), user: repairUser(articleXml(raw), final.hard), maxTokens: CFG.VERIFY_TOKENS });
+        await bump(env, job.day, u => { u.in += fix.usage.in; u.out += fix.usage.out; u.searches += fix.usage.searches; u.usd = +(u.usd + estimateUsd(fix.usage)).toFixed(4); });
+        Object.assign(extra, fix.usage);
+        const edited = parseFields(digest(fix.blocks).text);
+        const bad = repairProblem(fields, edited);
+        if (bad) throw fail('unreliable', MSG_CHECKS, `the editing pass was rejected, ${bad}; ${final.hard.join('; ')}`.slice(0, 300));
+        fields = edited; final = check(fields, merged, CFG.WORDS, job.topic); repaired = true;
+      }
+      if (final.hard.length) throw fail('unreliable', MSG_CHECKS, `${repaired ? 'after one editing pass: ' : ''}${final.hard.join('; ')}`.slice(0, 300));
       const now = d.now();
       const part = `${torontoDay(now)}-${slugWords(fields.title, 60)}-${b36(8)}`;
       const article = buildArticle(fields, merged, now, part);
       const draft = { article, owner: job.owner, topicKey: job.topicKey, created: now, expires: now + CFG.DRAFT_DAYS * 86400e3,
-        checks: { verdict, searches: wd.searches + vd.searches.length, soft: final.soft, cost_usd: estimateUsd({ in: job.candidate.usage.in + turn.usage.in, out: job.candidate.usage.out + turn.usage.out, searches: job.candidate.usage.searches + turn.usage.searches }) } };
+        checks: { verdict, searches: wd.searches + vd.searches.length, soft: final.soft, repaired, cost_usd: estimateUsd({ in: job.candidate.usage.in + turn.usage.in + extra.in, out: job.candidate.usage.out + turn.usage.out + extra.out, searches: job.candidate.usage.searches + turn.usage.searches + extra.searches }) } };
       await putJson(env, `rn/d/${part}.json`, draft);
       job.status = 'done'; job.part = part; job.updated = d.now();
       await env.INDEX.delete([`rn/j/${job.id}.conv.json`, `rn/j/${job.id}.json`]);

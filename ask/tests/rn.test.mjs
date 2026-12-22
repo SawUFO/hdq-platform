@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { cleanTopic, topicKey, mdToHtml, parseFields, digest, check, buildArticle, publisherName, registrable, CFG, torontoStamp, writerSystem, verifyUser, independence, subjectTokens } from '../rn.js';
+import { cleanTopic, topicKey, mdToHtml, parseFields, digest, check, buildArticle, publisherName, registrable, CFG, torontoStamp, writerSystem, verifyUser, independence, subjectTokens, repairUser, repairProblem, articleXml, MSG_RELIABLE, MSG_CHECKS, MSG_TOGETHER } from '../rn.js';
 import { rig, writeReply, verifyReply, articleText, makeBody, searchBlocks, citedText, ORIGIN, CHART } from './helpers.mjs';
 import { SAMPLES } from '../rn-style.js';
 
@@ -271,11 +271,11 @@ test('FIX uses the corrected article; the checker may also add sources', async (
 });
 
 test('FAIL, or a bad verdict, shows a plain message and gives the slot back', async () => {
-  for (const text of ['<verdict>FAIL</verdict><problems>No source supports the main claim.</problems>', 'I think it looks fine.']) {
+  for (const [text, message] of [['<verdict>FAIL</verdict><problems>No source supports the main claim.</problems>', MSG_RELIABLE], ['I think it looks fine.', MSG_TOGETHER]]) {
     const r = rig({ replies: [writeReply(), verifyReply(text)] });
     const { v } = await r.generate('small caps');
     assert.equal(v.last.code, 'unreliable');
-    assert.match(v.last.error, /couldn't write a reliable article/);
+    assert.equal(v.last.error, message);
     assert.ok(!v.last.error.includes('problems'));
     assert.equal(r.INDEX.keys('rn/d/').length + r.INDEX.keys('rn/p/').length, 0);
     assert.equal(r.INDEX.keys('rn/j/').length, 0);
@@ -305,6 +305,8 @@ test('an article that breaks a house rule and is not fixed is not published', as
   const r = rig({ replies: [writeReply({ body: makeBody() + '\n\nClients should buy small caps now.' }), PASS] });
   const { v } = await r.generate('small caps');
   assert.equal(v.last.code, 'unreliable');
+  assert.equal(v.last.error, MSG_CHECKS);
+  assert.equal(r.api.calls.length, 2, 'advice wording is not an editing matter, so there is no editing pass');
   assert.ok(bad.includes('Clients should'));
   assert.equal(r.INDEX.keys('rn/d/').length, 0);
 });
@@ -718,4 +720,134 @@ test('the public routes are still closed to other sites, and the owner key opens
 test('a heading that opens with a figure is not mistaken for a firm profile', () => {
   for (const heading of ['About half of the groups rose', 'About $3 billion moved', 'About 30% of units paid nothing'])
     assert.deepEqual(hardOf({ body: makeBody().replace('## What to watch next', `## ${heading}`) }, GOOD), [], heading);
+});
+
+
+// ── The editing pass, the 920-word ceiling and the messages a reader sees ───────────────────────
+const LINE = { type: 'line', title: 'S&P/TSX Composite, daily close', headline: '34,957', subtitle: 'Index level', unit: 'points', asof: 'Dec. 19, 2026', noun: 'closes', decimals: 0,
+  rows: [['Dec 15', 34992], ['Dec 16', 35110], ['Dec 17', 35040], ['Dec 18', 34990], ['Dec 19', 34957]].map(([label, value]) => ({ label, value })) };
+const STATED = 'The index closed the week at 34,957, down from 34,992 at the start of the period.';
+const LONG = makeBody(1050) + '\n\nOnly {{positive}} of the {{rows}} closes finished the week above zero.';
+const SHORTENED = makeBody(700).replace('## What moved\n\n', `## What moved\n\n${STATED} `) + '\n\nOnly {{positive}} of the {{rows}} closes finished the week above zero.';
+const EDIT_USAGE = { input_tokens: 7000, output_tokens: 1900, server_tool_use: { web_search_requests: 0 } };
+const edited = (over = {}) => verifyReply(articleText({ body: SHORTENED, chart: LINE, ...over }), EDIT_USAGE);
+
+test('the ceiling is 920 words, and only "too long" counts as an editing problem', () => {
+  const run = words => { const t = articleText({ body: makeBody(words) }); return { f: parseFields(t), c: check(parseFields(t), digest([...searchBlocks(), citedText(t)]), CFG.WORDS, 'small caps') }; };
+  assert.equal(CFG.WORDS.max, 920);
+  const mid = run(860), n = mid.f.body.split(/\s+/).length;
+  assert.ok(n > 850 && n <= 920, `test body should sit between the old and new ceiling, got ${n}`);
+  assert.ok(!mid.c.hard.some(h => /words/.test(h)), JSON.stringify(mid.c.hard));
+  const long = run(1000), lh = long.c.hard.find(h => /words/.test(h));
+  assert.ok(lh && long.c.mech.includes(lh), 'too long is something an editor can fix');
+  const short = run(200), sh = short.c.hard.find(h => /words/.test(h));
+  assert.ok(sh && !short.c.mech.includes(sh), 'too short needs new reporting, not editing');
+});
+
+test('check marks which failures are only editing, and leaves reporting problems alone', () => {
+  const run = over => { const t = articleText(over); const c = check(parseFields(t), digest([...searchBlocks(), citedText(t)]), CFG.WORDS, 'small caps'); return c; };
+  const editing = run({ body: makeBody() + '\n\nThe index rose \u2014 slightly.', chart: LINE });
+  assert.ok(editing.hard.length >= 3 && editing.hard.every(h => editing.mech.includes(h)), JSON.stringify(editing));
+  const reporting = run({ body: makeBody() + '\n\nClients should buy small caps now.' });
+  assert.ok(reporting.hard.length >= 1 && reporting.hard.some(h => !reporting.mech.includes(h)));
+  const noChart = run({ chart: '' });
+  assert.ok(noChart.hard.some(h => !noChart.mech.includes(h)), 'a missing chart cannot be edited into existence');
+  const oneSource = check(parseFields(articleText()), digest([...searchBlocks().slice(0, 2), citedText(articleText(), ['https://www.reuters.com/x'])]), CFG.WORDS, 'small caps');
+  assert.ok(oneSource.hard.some(h => /distinct cited source/.test(h) && !oneSource.mech.includes(h)));
+});
+
+test('too long and a chart figure left out: one editing pass with no searching, then the article is published', async () => {
+  const r = rig({ replies: [writeReply({ body: LONG, chart: LINE }), PASS, edited()] });
+  const { w, v, part } = await r.generate('Canadian stocks');
+  assert.ok(w.last.pre_issues >= 2);
+  assert.ok(v.last.ok, JSON.stringify(v.last));
+  assert.equal(r.api.calls.length, 3);
+  const call = r.api.calls[2].body, prompt = call.messages[0].content;
+  assert.ok(!('tools' in call), 'the editing pass searches nothing');
+  assert.equal(call.messages.length, 1);
+  assert.match(prompt, /must both be stated/);
+  assert.match(prompt, /34,992 and 34,957/);
+  assert.match(prompt, /it must be 480 to 920/);
+  assert.match(prompt, /about 790 words/);
+  assert.ok(prompt.includes('{{positive}} of the {{rows}} closes'), 'placeholders reach the editor as written, not as counts');
+  const draft = await r.INDEX.get(`rn/d/${part}.json`).then(o => o.json());
+  assert.equal(draft.checks.repaired, true);
+  assert.equal(draft.checks.verdict, 'PASS');
+  assert.ok(draft.article.body_html.includes('34,957') && draft.article.words <= 920);
+  assert.equal(draft.article.chart.rows.length, 5);
+  const h = (await r.call('GET', '/rn/health')).body;
+  assert.deepEqual([h.articles, h.failed], [1, 0]);
+  assert.ok(Math.abs(h.spend_estimate_usd - 0.2175) < 0.001, `all three calls are counted, got ${h.spend_estimate_usd}`);
+  assert.ok(Math.abs(draft.checks.cost_usd - 0.2175) < 0.001);
+});
+
+test('when the checker corrected the article, the editing pass starts from its version', async () => {
+  const title = 'Canadian stocks edge lower as the S&P/TSX Composite finishes the week below 35,000';
+  const r = rig({ replies: [writeReply({ body: LONG, chart: LINE }),
+    verifyReply(`<verdict>FIX</verdict><problems>Reworded the headline.</problems>\n${articleText({ title, body: LONG, chart: LINE })}`), edited({ title })] });
+  const { v } = await r.generate('Canadian stocks');
+  assert.ok(v.last.ok, JSON.stringify(v.last));
+  const prompt = r.api.calls[2].body.messages[0].content;
+  assert.ok(prompt.includes(title) && !prompt.includes('<verdict>') && !prompt.includes('Reworded the headline'));
+});
+
+test('the editing pass is refused if it adds a figure, changes the chart or changes the subject', async () => {
+  const cases = [
+    ['a new figure', edited({ body: SHORTENED + '\n\nShares rose 4.7% on the day.' }), /added figures/],
+    ['a changed chart', edited({ chart: { ...LINE, rows: LINE.rows.map((x, i) => i === 4 ? { ...x, value: 34900 } : x) } }), /changed the chart/],
+    ['a changed subject', edited({ subject: 'firm: Some Firm' }), /changed what the article is about/],
+  ];
+  for (const [name, reply, re] of cases) {
+    const r = rig({ replies: [writeReply({ body: LONG, chart: LINE }), PASS, reply] });
+    const { v } = await r.generate('Canadian stocks');
+    assert.equal(v.last.code, 'unreliable', name);
+    assert.equal(v.last.error, MSG_CHECKS, name);
+    assert.match((await r.call('GET', '/rn/health')).body.recent_errors.join(' '), re, name);
+    assert.equal(r.api.calls.length, 3);
+    assert.equal(r.INDEX.keys('rn/d/').length, 0);
+    const h = (await r.call('GET', '/rn/health')).body;
+    assert.deepEqual([h.articles, h.failed], [0, 1], `${name}: the slot comes back`);
+    assert.ok(h.spend_estimate_usd > 0.2, `${name}: the money already spent still counts`);
+  }
+});
+
+test('the editing pass gets one try: an article still failing afterwards is not published, and there is no third call', async () => {
+  const r = rig({ replies: [writeReply({ body: LONG, chart: LINE }), PASS, edited({ body: LONG })] });
+  const { v } = await r.generate('Canadian stocks');
+  assert.equal(v.last.error, MSG_CHECKS);
+  assert.equal(r.api.calls.length, 3);
+  assert.match((await r.call('GET', '/rn/health')).body.recent_errors.join(' '), /after one editing pass: body is \d+ words/);
+});
+
+test('an editing problem together with a reporting problem skips the editing pass', async () => {
+  const r = rig({ replies: [writeReply({ body: LONG + '\n\nClients should buy small caps now.', chart: LINE }), PASS] });
+  const { v } = await r.generate('Canadian stocks');
+  assert.equal(v.last.error, MSG_CHECKS);
+  assert.equal(r.api.calls.length, 2);
+});
+
+test('an article written before the editing pass existed is not edited, because its original text was not kept', async () => {
+  const r = rig({ replies: [writeReply({ body: LONG, chart: LINE }), PASS] });
+  const s = await r.call('POST', '/rn/start', { body: { topic: 'Canadian stocks' } });
+  await r.call('POST', '/rn/write', { body: { id: s.body.id, owner: s.body.owner } });
+  const key = `rn/j/${s.body.id}.json`, job = await r.INDEX.get(key).then(o => o.json());
+  delete job.candidate.raw; await r.INDEX.put(key, JSON.stringify(job));
+  const v = await r.call('POST', '/rn/verify', { body: { id: s.body.id, owner: s.body.owner } });
+  assert.equal(v.last.error, MSG_CHECKS);
+  assert.equal(r.api.calls.length, 2);
+});
+
+test('repairProblem and articleXml', () => {
+  const t = articleText({ chart: LINE, body: SHORTENED });
+  const before = parseFields(t);
+  assert.equal(repairProblem(before, parseFields(t)), '');
+  assert.match(repairProblem(before, parseFields(articleText({ chart: LINE, body: SHORTENED + '\n\nA 12.5% jump.' }))), /12\.5/);
+  assert.match(repairProblem(before, parseFields('')), /no article/);
+  const wrapped = `<verdict>FIX</verdict><problems>x</problems>\n${t}\nSome closing remark.`;
+  const x = articleXml(wrapped);
+  assert.ok(!/verdict|problems|closing remark/.test(x));
+  assert.deepEqual(parseFields(x).chart, before.chart);
+  assert.equal(parseFields(x).body, before.body);
+  const u = repairUser(x, ['body is 1100 words; it must be 480 to 920']);
+  assert.ok(u.includes('- body is 1100 words') && u.includes('<chart>') && /Reply with the complete corrected article/.test(u));
 });
