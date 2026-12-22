@@ -1,8 +1,9 @@
-// Run with:  node --test ask/tests/
+// Run with:  node --test ask/tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanTopic, topicKey, mdToHtml, parseFields, digest, check, buildArticle, publisherName, registrable, CFG, torontoStamp, writerSystem, verifyUser } from '../rn.js';
-import { rig, writeReply, verifyReply, articleText, makeBody, searchBlocks, citedText, ORIGIN } from './helpers.mjs';
+import crypto from 'node:crypto';
+import { cleanTopic, topicKey, mdToHtml, parseFields, digest, check, buildArticle, publisherName, registrable, CFG, torontoStamp, writerSystem, verifyUser, independence, subjectTokens } from '../rn.js';
+import { rig, writeReply, verifyReply, articleText, makeBody, searchBlocks, citedText, ORIGIN, CHART } from './helpers.mjs';
 import { SAMPLES } from '../rn-style.js';
 
 const PASS = verifyReply('<verdict>PASS</verdict>');
@@ -37,7 +38,10 @@ test('parseFields reads the tagged reply', () => {
   const f = parseFields(articleText());
   assert.match(f.title, /small caps/i);
   assert.equal(f.brief.length, 4);
-  assert.deepEqual(f.brief[0], { lead: 'The S&P/TSX SmallCap Index rose 1.2% in the week to December 19.', rest: 'Energy producers supplied most of the gain.' });
+  assert.deepEqual(f.brief[0], { lead: 'The S&P/TSX SmallCap Index rose 1.2% in the week to December 19.', rest: 'Energy producers rose 3.4%, materials 1.9% and financials 0.8%.' });
+  assert.equal(f.kind, 'market');
+  assert.equal(f.chart.rows.length, 4);
+  assert.equal(f.chartError, '');
   assert.equal(f.numbers.length, 3);
   assert.equal(f.tags, 'entity:bank-of-canada,theme:small-caps,theme:interest-rates');
   assert.equal(parseFields('<refuse>Not a finance topic.</refuse>').refuse, 'Not a finance topic.');
@@ -144,6 +148,14 @@ test('the writer prompt carries the rules, the length window and the style sampl
   const s = writerSystem();
   for (const needle of [`${CFG.WORDS.min} to ${CFG.WORDS.max} words`, 'Never "some analysts"', 'No em dashes', '<refuse>', 'EXAMPLES OF THE HOUSE VOICE'])
     assert.ok(s.includes(needle), needle);
+  // the news test, the independence rule, the chart and the count placeholders
+  for (const needle of ['apply the news test', 'No news on that today. Try a topic or a market theme.', 'independent of the firm or issuer', 'A firm\'s own words are claims',
+    'Every article carries exactly one chart', '{{rows}}', '{{zero}}', '<non_independent>', '<subject>', 'Never count rows'])
+    assert.ok(s.includes(needle), needle);
+  assert.ok(!/There are no charts/.test(s), 'the old no-chart rule is gone');
+  const v = verifyUser(['x']);
+  for (const needle of ['the chart:', 'independence:', '<non_independent>', 'whose voice it is', 'counts and rankings', 'ticker is never completed from memory', '(subject, title, dek, brief, body, numbers, chart, non_independent, tags)'])
+    assert.ok(v.includes(needle), needle);
   assert.ok(!s.includes('\u2014'), 'the prompt itself should not model em dashes');
   assert.ok(verifyUser(['x']).includes('<verdict>PASS</verdict>'));
 });
@@ -151,14 +163,19 @@ test('the writer prompt carries the rules, the length window and the style sampl
 test('the style samples obey the same house rules the writer is held to', () => {
   assert.equal(SAMPLES.length, 2);
   for (const s of SAMPLES) {
-    const text = `<title>${s.title}</title><dek>${s.dek}</dek><brief>${s.brief.join('\n')}</brief><body>${s.body}</body><numbers>${JSON.stringify(s.numbers)}</numbers><tags>${s.tags}</tags>`;
+    const text = `<subject>${s.subject}</subject><title>${s.title}</title><dek>${s.dek}</dek><brief>${s.brief.join('\n')}</brief><body>${s.body}</body><numbers>${JSON.stringify(s.numbers)}</numbers><chart>${JSON.stringify(s.chart)}</chart><non_independent>${s.non_independent}</non_independent><tags>${s.tags}</tags>`;
     const f = parseFields(text);
     const dg = digest([{ type: 'text', text, citations: [{ url: 'https://a.example/x', title: 't', cited_text: 'x' }, { url: 'https://b.example/y', title: 't', cited_text: 'y' }] }]);
     assert.deepEqual(check(f, dg, CFG.WORDS, '').hard, [], s.title);
-    assert.ok(!/\bchart\b|dashed line/i.test(s.body), 'no references to charts the writer cannot make');
+    assert.equal(f.chartError, '', s.title);
+    assert.ok(!/\{\{/.test(f.body + f.dek + f.title), 'placeholders are filled');
+    assert.ok(!/\bchart\b|dashed line/i.test(s.body), 'the text never refers to the chart');
     const words = s.title.split(/\s+/).slice(1).filter(w => /^[A-Za-z]/.test(w));
     assert.ok(words.filter(w => /^[A-Z]/.test(w)).length / words.length < 0.35, 'sentence case headline, not Title Case');
   }
+  // the CPI sample teaches the placeholders, and the code turns them into the right count
+  const cpi = parseFields(`<subject>market</subject><title>${SAMPLES[1].title}</title><body>${SAMPLES[1].body}</body><chart>${JSON.stringify(SAMPLES[1].chart)}</chart>`);
+  assert.ok(cpi.body.includes('3 of the 4 measures eased in September, and only headline CPI rose.'));
 });
 
 // ── The whole journey, against a scripted Claude ────────────────────────────────────────────────
@@ -455,4 +472,250 @@ test('the streamed reply ends with one parseable line and keeps no timer alive',
   const w = await r.call('POST', '/rn/write', { body: { id: s.id, owner: s.owner } });
   assert.equal(w.lines.length, 1);
   assert.deepEqual(Object.keys(w.last).sort(), ['ok', 'pre_issues', 'stage']);
+});
+
+// ── The news test, the independent-source gate, the chart and the count placeholders ────────────
+const cite = (url, cited_text = 'Some other reporting.', title = 'A page') => ({ type: 'web_search_result_location', url, title, encrypted_index: 'E', cited_text });
+function bitsWith(over, citations) {
+  const text = articleText(over);
+  return { f: parseFields(text), dg: digest([...searchBlocks(), { type: 'text', text, citations }]), text };
+}
+const hardOf = (over, citations, topic = 'small caps') => { const { f, dg } = bitsWith(over, citations); return check(f, dg, CFG.WORDS, topic).hard; };
+const FIRM = { subject: 'firm: iA Clarington Investments' };
+const RELEASE = 'iA Clarington Investments announced year-end distribution estimates today for its ETFs and mutual funds.';
+const GOOD = [cite('https://www.reuters.com/markets/a', 'Reuters wrote its own account of the estimates.'), cite('https://www.advisor.ca/news/b', 'Advisor.ca wrote its own account too.')];
+const OWN = [cite('https://www.newswire.ca/news-releases/ia-clarington-estimates-123.html', RELEASE), cite('https://iaclarington.com/en/news/year-end', 'Year-end estimates are on our site.'),
+  cite('https://www.6ix.com/pmn/ia-clarington-issues-year-end-distribution-estimates', RELEASE)];
+
+test('subjectTokens keeps the distinctive part of a name', () => {
+  assert.deepEqual(subjectTokens('iA Clarington Investments'), ['ia', 'clarington']);
+  assert.deepEqual(subjectTokens('Royal Bank of Canada'), ['royal']);
+  assert.deepEqual(subjectTokens("Brookfield Asset Management"), ['brookfield']);
+});
+
+test('independence sets aside a firm, its wires and every copy of its release', () => {
+  const cites = [
+    { url: 'https://www.newswire.ca/news-releases/ia-clarington-estimates-123.html', title: 'w', cited: [RELEASE] },
+    { url: 'https://iaclarington.com/en/news/year-end', title: 'o', cited: ['Estimates are on our site.'] },
+    { url: 'https://www.6ix.com/pmn/ia-clarington-issues-estimates', title: 'm', cited: ['copy'] },
+    { url: 'https://www.reuters.com/markets/x', title: 'r', cited: ['Reuters wrote this on its own.'] },
+    { url: 'https://www.advisor.ca/news/y', title: 'a', cited: ['Advisor wrote this on its own.'] },
+    { url: 'https://www.etfgi.com/news/z', title: 'e', cited: [RELEASE] },                    // same sentence as the release: a copy
+  ];
+  const firm = independence(cites, { kind: 'firm', subject: 'iA Clarington Investments', nonIndependent: [] });
+  assert.equal(firm.independent, 2);
+  assert.deepEqual([...firm.flagged.keys()].map(u => new URL(u).hostname).sort(), ['iaclarington.com', 'www.6ix.com', 'www.etfgi.com', 'www.newswire.ca']);
+  // For a market story the firm's own site is one source among others, but wires and copies still never count.
+  const market = independence(cites, { kind: 'market', subject: '', nonIndependent: [] });
+  assert.equal(market.independent, 3);
+  assert.ok(!market.flagged.has('https://iaclarington.com/en/news/year-end') && market.flagged.has('https://www.etfgi.com/news/z'));
+  // The writer's own list is honoured.
+  assert.equal(independence(cites, { kind: 'market', subject: '', nonIndependent: ['advisor.ca'] }).independent, 2);
+  // Two outlets that merely cover the same story do not make each other copies.
+  const peers = independence([{ url: 'https://www.reuters.com/a', title: '', cited: ['Distribution estimates were released on Monday.'] }, { url: 'https://www.advisor.ca/b', title: '', cited: ['Estimates for distributions arrived Monday.'] }], { kind: 'firm', subject: 'iA Clarington', nonIndependent: [] });
+  assert.equal(peers.independent, 2);
+  // A newsroom page on a company site is the company talking, unless it is a public body.
+  const room = independence([{ url: 'https://www.somebank.com/newsroom/q4-results', title: '', cited: [] }, { url: 'https://www.canada.ca/en/newsroom/x', title: '', cited: [] }], { kind: 'firm', subject: 'Somebank', nonIndependent: [] });
+  assert.deepEqual([...room.flagged.keys()], ['https://www.somebank.com/newsroom/q4-results']);
+});
+
+test('an article about a firm needs two sources that are not the firm', () => {
+  assert.ok(hardOf(FIRM, OWN, 'iA Clarington Investments').some(h => /independent of the firm/.test(h)), 'only its own releases and pages');
+  assert.ok(hardOf(FIRM, [...OWN, GOOD[0]], 'iA Clarington Investments').some(h => /only 1 cited source is independent/.test(h)));
+  assert.deepEqual(hardOf(FIRM, [...OWN, ...GOOD], 'iA Clarington Investments'), []);
+  // the same rule, in plainer words, for any market story built on wire copy
+  const wires = [cite('https://www.newswire.ca/a'), cite('https://www.prnewswire.com/b'), cite('https://www.reuters.com/c')];
+  assert.ok(hardOf({}, wires).some(h => /independent of whoever issued them/.test(h)));
+  assert.deepEqual(hardOf({}, [...wires, GOOD[1]]), []);
+});
+
+test('sales wording is refused; a firm\'s claim is allowed only when attributed or quoted', () => {
+  const add = text => hardOf({ body: makeBody() + '\n\n' + text }, GOOD);
+  for (const [text, re] of [
+    ['The platform is industry-leading in its category.', /promotional wording/],
+    ['The firm is cementing a decade in leadership.', /promotional wording/],
+    ['The company is pleased to announce the estimates.', /promotional wording/],
+    ['It is a trusted partner to advisers.', /promotional wording/],
+    ['iA Clarington is the largest independent asset manager in the country.', /superlative about a firm/],
+    ['The leading wealth managers raised fees.', /superlative about a firm/],
+  ]) assert.ok(add(text).some(h => re.test(h)), text);
+  for (const text of [
+    'iA Clarington said it is the largest independent asset manager in the country.',
+    'According to the Investment Funds Institute of Canada, it ranks as the largest firm by assets.',
+    'The release called the platform "best-in-class" in one line.',
+  ]) assert.deepEqual(add(text), [], text);
+});
+
+test('no section about the firm itself', () => {
+  for (const heading of ['About the company', 'About iA Clarington', 'Firm profile', 'Company overview', 'Corporate background'])
+    assert.ok(hardOf({ body: makeBody().replace('## What to watch next', `## ${heading}`) }, GOOD).some(h => /section about the firm/.test(h)), heading);
+  assert.deepEqual(hardOf({ body: makeBody().replace('## What to watch next', '## What the estimates show') }, GOOD), []);
+});
+
+test('the subject tag must say what the article is about', () => {
+  for (const bad of ['banana', 'firm:', 'product:', '']) assert.ok(hardOf({ subject: bad }, GOOD).some(h => /subject/.test(h)), bad);
+  for (const good of ['market', 'firm: Somebank', 'product: XIU', 'Market']) assert.deepEqual(hardOf({ subject: good }, GOOD), [], good);
+  const f = parseFields(articleText({ subject: 'firm: iA Clarington Investments', nonIndependent: 'iaclarington.com, https://www.6ix.com/pmn/x , nonsense' }));
+  assert.deepEqual([f.kind, f.subject, f.nonIndependent], ['firm', 'iA Clarington Investments', ['iaclarington.com', '6ix.com']]);
+  assert.deepEqual([parseFields(articleText()).kind, parseFields(articleText()).subject], ['market', '']);
+});
+
+test('every article needs an honest chart, and the text must stand behind it', () => {
+  const hard = over => hardOf(over, GOOD);
+  assert.ok(hard({ chart: '' }).some(h => /no <chart>/.test(h)));
+  assert.ok(hard({ chart: '{not json' }).some(h => /not valid JSON/.test(h)));
+  assert.ok(hard({ chart: { ...CHART, type: 'pie' } }).some(h => /type must be/.test(h)));
+  assert.ok(hard({ chart: { ...CHART, rows: CHART.rows.slice(0, 2) } }).some(h => /needs 3 to 12 rows/.test(h)));
+  const away = { ...CHART, headline: '+9.9%', rows: ['Alpha', 'Beta', 'Gamma', 'Delta'].map((label, i) => ({ label, value: 40 + i * 7.7 })) };
+  const h = hard({ chart: away });
+  assert.ok(h.some(x => /values are stated in the article/.test(x)) && h.some(x => /row labels appear/.test(x)) && h.some(x => /headline figure/.test(x)), JSON.stringify(h));
+  assert.deepEqual(hard({}), []);
+});
+
+test('counts come from the chart: placeholders are filled and a hand-written count is refused', () => {
+  const body = makeBody() + '\n\n{{positive}} of the {{rows}} groups rose, led by {{max_label}} at {{max_value}}%.';
+  const f = parseFields(articleText({ body }));
+  assert.ok(f.body.includes('4 of the 4 groups rose, led by Energy at 3.4%.'));
+  assert.deepEqual(hardOf({ body }, GOOD), []);
+  for (const text of ['Three of the four groups rose.', 'All 4 groups rose.', 'The three other groups were flat.']) {
+    const h = hardOf({ body: makeBody() + '\n\n' + text }, GOOD);
+    assert.ok(h.some(x => /written by hand/.test(x)), text + ' -> ' + JSON.stringify(h));
+  }
+  const unresolved = hardOf({ body: makeBody() + '\n\n{{nope}} of the {{rows}} groups rose.' }, GOOD);
+  assert.ok(unresolved.some(x => /cannot be filled: \{\{nope\}\}/.test(x)));
+  assert.ok(hardOf({ body: makeBody() + '\n\n{{up}} groups rose.' }, GOOD).some(x => /\{\{up\}\}/.test(x)), 'up and down exist for a compare chart only');
+});
+
+test('buildArticle carries the chart and what the article is about', () => {
+  const { f, dg } = cleanBits();
+  const a = buildArticle(f, dg, DAY, '2026-12-21-canadian-small-caps-abcde');
+  assert.equal(a.chart.type, 'bars');
+  assert.equal(a.chart.rows.length, 4);
+  assert.equal(a.subject, '');
+  const firm = bitsWith(FIRM, [...OWN, ...GOOD]);
+  assert.equal(buildArticle(firm.f, firm.dg, DAY, '2026-12-21-ia-clarington-abcde').subject, 'firm: iA Clarington Investments');
+});
+
+const firmReply = (citations, over = FIRM) => ({ role: 'assistant', stop_reason: 'end_turn', content: [...searchBlocks(), { type: 'text', text: articleText(over), citations }],
+  usage: { input_tokens: 20000, output_tokens: 1800, server_tool_use: { web_search_requests: 3 } } });
+
+test('a missing chart is caught on the first pass and the checker is told, then fixes it', async () => {
+  const r = rig({ replies: [writeReply({ chart: '' }), verifyReply(`<verdict>FIX</verdict><problems>added the chart</problems>${articleText()}`)] });
+  const { w, v, part } = await r.generate('small caps');
+  assert.ok(w.last.pre_issues >= 1);
+  assert.ok(v.last.ok, JSON.stringify(v.last));
+  assert.ok(JSON.stringify(r.api.calls[1].body.messages).includes('no <chart>'), 'the checker saw the problem');
+  const draft = await r.rn.getArticle(r.env, part, JSON.parse(JSON.stringify((await r.INDEX.get(`rn/d/${part}.json`).then(o => o.json())).owner)));
+  assert.equal(draft.article.chart.rows.length, 4);
+});
+
+test('a fix that still has no chart is not published, and the slot comes back', async () => {
+  const r = rig({ replies: [writeReply({ chart: '' }), verifyReply(`<verdict>FIX</verdict><problems>tidied</problems>${articleText({ chart: '' })}`)] });
+  const { v } = await r.generate('small caps');
+  assert.equal(v.last.code, 'unreliable');
+  assert.equal(r.INDEX.keys('rn/d/').length, 0);
+  const h = (await r.call('GET', '/rn/health')).body;
+  assert.deepEqual([h.articles, h.failed], [0, 1]);
+});
+
+test('a firm story resting only on its own releases is not published', async () => {
+  const r = rig({ replies: [firmReply(OWN), PASS] });
+  const { v } = await r.generate('iA Clarington Investments');
+  assert.equal(v.last.code, 'unreliable');
+  assert.match((await r.call('GET', '/rn/health')).body.recent_errors.join(' '), /independent of the firm/);
+  assert.equal(r.INDEX.keys('rn/d/').length, 0);
+});
+
+test('the same firm story with two independent sources is published and says what it is about', async () => {
+  const r = rig({ replies: [firmReply([...OWN, ...GOOD]), PASS] });
+  const { v, part } = await r.generate('iA Clarington Investments');
+  assert.ok(v.last.ok, JSON.stringify(v.last));
+  const draft = await r.INDEX.get(`rn/d/${part}.json`).then(o => o.json());
+  assert.equal(draft.article.subject, 'firm: iA Clarington Investments');
+  assert.equal(draft.article.chart.type, 'bars');
+});
+
+test('"no news" is a plain refusal that gives the slot back', async () => {
+  const sentence = 'No news on that today. Try a topic or a market theme.';
+  const r = rig({ replies: [{ role: 'assistant', stop_reason: 'end_turn', content: [...searchBlocks(), { type: 'text', text: `<refuse>${sentence}</refuse>` }], usage: { input_tokens: 9000, output_tokens: 60, server_tokens: 0, server_tool_use: { web_search_requests: 2 } } }] });
+  const { w } = await r.generate('Some Firm Inc');
+  assert.deepEqual([w.last.code, w.last.error], ['refused', sentence]);
+  assert.equal((await r.call('GET', '/rn/health')).body.articles, 0);
+});
+
+// ── The owner: pairing key and delete ───────────────────────────────────────────────────────────
+const KEY = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+const OWNER_ENV = { OWNER_KEY_SHA256: crypto.createHash('sha256').update(KEY).digest('hex') };
+const svc = { origin: '' };      // the site Worker calls over a service binding, which sends no Origin header
+
+async function sharedArticle(r) {      // one article, written and then opened by someone else, so it is permanent and listed
+  const g = await r.generate('small caps');
+  await r.rn.getArticle(r.env, g.part, '');
+  return g.part;
+}
+
+test('the owner key is checked against its hash and nothing else gets in', async () => {
+  const r = rig({ env: OWNER_ENV });
+  assert.deepEqual((await r.call('POST', '/rn/owner', { body: { key: KEY }, ...svc })).body, { ok: true });
+  assert.equal((await r.call('POST', '/rn/owner', { body: { key: KEY.toUpperCase() }, ...svc })).status, 200);
+  for (const bad of ['', 'nope', KEY.slice(1), KEY.replace('a1', 'b1'), KEY + '0', { x: 1 }, null, 12345])
+    assert.equal((await r.call('POST', '/rn/owner', { body: { key: bad }, ...svc })).status, 403, JSON.stringify(bad));
+  assert.equal((await r.call('POST', '/rn/owner', { body: {}, ...svc })).status, 403);
+  assert.equal((await r.call('GET', '/rn/owner')).status, 404, 'it is not a GET route');
+  assert.equal((await rig().call('POST', '/rn/owner', { body: { key: KEY }, ...svc })).status, 403, 'no hash configured: nothing is accepted');
+  assert.equal((await rig({ env: { OWNER_KEY_SHA256: 'xyz' } }).call('POST', '/rn/owner', { body: { key: KEY }, ...svc })).status, 403, 'a malformed hash accepts nothing');
+});
+
+test('delete takes an article off the site at once and keeps a private copy', async () => {
+  const r = rig({ replies: [writeReply(), PASS], env: OWNER_ENV });
+  const part = await sharedArticle(r);
+  assert.equal((await r.call('GET', `/rn/get?slug=${part}`)).status, 200);
+  assert.equal((await r.call('POST', '/rn/delete', { body: { part, key: 'f'.repeat(32) }, ...svc })).status, 403, 'wrong key');
+  assert.equal((await r.call('POST', '/rn/delete', { body: { part }, ...svc })).status, 403, 'no key');
+  assert.equal((await r.call('GET', `/rn/get?slug=${part}`)).status, 200, 'still there');
+  for (const bad of ['no-such-article-here', '../../etc/passwd', '', undefined]) assert.equal((await r.call('POST', '/rn/delete', { body: { part: bad, key: KEY }, ...svc })).status, 404, String(bad));
+
+  assert.deepEqual((await r.call('POST', '/rn/delete', { body: { part, key: KEY }, ...svc })).body, { ok: true });
+  assert.equal((await r.call('GET', `/rn/get?slug=${part}`)).status, 404);
+  assert.deepEqual((await r.call('GET', '/rn/list')).body.items, []);
+  assert.equal(r.INDEX.keys('rn/p/').length, 0);
+  const kept = await r.INDEX.get(`rn/x/${part}.json`).then(o => o.json());
+  assert.equal(kept.state, 'permanent');
+  assert.match(kept.record.article.title, /small caps/i);
+  assert.equal((await r.call('POST', '/rn/delete', { body: { part, key: KEY }, ...svc })).status, 404, 'already gone');
+
+  // asking for the same topic again writes a new article instead of handing the deleted one back
+  const again = await r.call('POST', '/rn/start', { body: { topic: 'small caps' } });
+  assert.ok(again.body.id && !again.body.existing, JSON.stringify(again.body));
+});
+
+test('the owner can delete a draft that was never shared', async () => {
+  const r = rig({ replies: [writeReply(), PASS], env: OWNER_ENV });
+  const g = await r.generate('small caps');
+  assert.equal(r.INDEX.keys('rn/d/').length, 1);
+  assert.equal((await r.call('POST', '/rn/delete', { body: { part: g.part, key: KEY }, ...svc })).status, 200);
+  assert.equal(r.INDEX.keys('rn/d/').length, 0);
+  assert.equal((await r.call('GET', `/rn/get?slug=${g.part}&owner=${g.owner}`)).status, 404);
+  assert.equal((await r.INDEX.get(`rn/x/${g.part}.json`).then(o => o.json())).state, 'draft');
+});
+
+test('a deleted article is purged after the retention period, not before', async () => {
+  const r = rig({ replies: [writeReply(), PASS], env: OWNER_ENV });
+  const part = await sharedArticle(r);
+  await r.call('POST', '/rn/delete', { body: { part, key: KEY }, ...svc });
+  r.clock.t += (CFG.TRASH_DAYS - 1) * 86400e3; await r.rn.sweep(r.env);
+  assert.equal(r.INDEX.keys('rn/x/').length, 1);
+  r.clock.t += 2 * 86400e3; await r.rn.sweep(r.env);
+  assert.equal(r.INDEX.keys('rn/x/').length, 0);
+});
+
+test('the public routes are still closed to other sites, and the owner key opens nothing else', async () => {
+  const r = rig({ replies: [], env: OWNER_ENV });
+  assert.equal((await r.call('POST', '/rn/start', { body: { topic: 'small caps' }, origin: 'https://evil.example' })).status, 403);
+  assert.equal((await r.call('POST', '/rn/start', { body: { topic: 'small caps', key: KEY }, ...svc })).status, 403, 'the key does not bypass the origin rule for writing');
+});
+
+test('a heading that opens with a figure is not mistaken for a firm profile', () => {
+  for (const heading of ['About half of the groups rose', 'About $3 billion moved', 'About 30% of units paid nothing'])
+    assert.deepEqual(hardOf({ body: makeBody().replace('## What to watch next', `## ${heading}`) }, GOOD), [], heading);
 });

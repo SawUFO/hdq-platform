@@ -3,6 +3,9 @@ name = "hdq-ask"
 main = "worker.js"
 compatibility_date = "2025-09-01"
 workers_dev = true
+# Keep any variables already set in the Cloudflare dashboard (such as RN_OFF or the RN_DAILY_* caps) when this file is deployed.
+# Without this, wrangler replaces dashboard variables with the [vars] below. Secrets are never touched either way.
+keep_vars = true
 
 # Search index, uploaded nightly by SawUFO/hdq-delivery (ask-index.yml) and hdq.json by this repo.
 [[r2_buckets]]
@@ -32,3 +35,9 @@ namespace_id = "4103"
   [ratelimits.simple]
   limit = 4
   period = 60
+
+# The site owner's delete key. Only its SHA-256 is stored here; the key itself is never committed. The owner pairs a
+# phone once by opening hdq.ca/fund-intel/owner#<key>; that gives the phone a Delete control on every Fund Intel article
+# (see ask/README.md). To replace the key, put a new SHA-256 here and deploy; every paired phone then stops working.
+[vars]
+OWNER_KEY_SHA256 = "11df1b36a5f439923d4416f4fb42a01065b8d36495fde1f1ac0064fabff5b5fe"

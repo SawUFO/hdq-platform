@@ -1,10 +1,13 @@
 // House-voice examples for the Fund Intel writer prompt (ask/rn.js). Both are ordinary HDQ news articles from the
-// archive (October 2026), cut down to plain reporting: chart notes, forecasts and adviser guidance removed, headings
-// and headlines in sentence case, charts and links stripped. The writer is told never to reuse their facts, and a test
+// archive (October 2026), cut down to plain reporting: forecasts and adviser guidance removed, headings and headlines
+// in sentence case, links stripped. Each carries the tags the writer must produce: subject, chart data (the page draws
+// it) and the list of non-independent sources. The CPI example shows the count placeholders ({{down}} of the {{rows}}),
+// which the code fills in from the chart. The writer is told never to reuse their facts, and a test
 // (ask/tests/rn.test.mjs) checks that they pass the same house-rule gate the writer's own articles must pass.
 // To change the voice the writer imitates, change these.
 export const SAMPLES = [
   {
+    "subject": "market",
     "title": "TSX recovers 72% of Monday loss as banks and pipelines lead, miners slip",
     "dek": "The S&P/TSX Composite rose 0.50% to 36,107.96 as lower Treasury yields and a late oil reversal lifted rate-sensitive names while gold weighed on miners.",
     "brief": [
@@ -33,9 +36,68 @@ export const SAMPLES = [
         "label": "WTI December crude"
       }
     ],
+    "chart": {
+      "type": "bars",
+      "title": "Share moves on the TSX, Tuesday",
+      "headline": "+0.50%",
+      "subtitle": "S&P/TSX Composite",
+      "unit": "% change",
+      "asof": "Oct. 20, 2026",
+      "noun": "stocks",
+      "decimals": 1,
+      "highlight": "Constellation Software",
+      "rows": [
+        {
+          "label": "Constellation Software",
+          "value": 2.6
+        },
+        {
+          "label": "TC Energy",
+          "value": 1.3
+        },
+        {
+          "label": "TD",
+          "value": 1.2
+        },
+        {
+          "label": "Enbridge",
+          "value": 1.1
+        },
+        {
+          "label": "RBC",
+          "value": 1
+        },
+        {
+          "label": "Shopify",
+          "value": 1
+        },
+        {
+          "label": "Scotiabank",
+          "value": 0.9
+        },
+        {
+          "label": "CIBC",
+          "value": 0.9
+        },
+        {
+          "label": "Cenovus",
+          "value": -0.5
+        },
+        {
+          "label": "Agnico Eagle",
+          "value": -1
+        },
+        {
+          "label": "Wheaton",
+          "value": -1
+        }
+      ]
+    },
+    "non_independent": "",
     "tags": "entity:tsx,entity:wti,entity:gold,theme:boc-rate-path,theme:fed-rate-path"
   },
   {
+    "subject": "market",
     "title": "Headline inflation is 3.1%, but the core measures the Bank of Canada prefers sit below 2%",
     "dek": "The gap between headline CPI and CPI-trim has moved from negative 0.5 points in February to 1.3 points in September, and the Oct. 28 decision turns on how it closes.",
     "brief": [
@@ -45,7 +107,7 @@ export const SAMPLES = [
       "Swaps price a hike at about 78%. :: Surveyed economists expect a hold at 2.25% on Oct. 28.",
       "The next CPI report on Nov. 16 is the test. :: It will show whether the energy shock is broadening."
     ],
-    "body": "Canadian consumer prices rose 3.1% in September from a year earlier, a number that arrives nine days before the Bank of Canada decides on Oct. 28 whether to raise a policy rate that stands at 2.25%. Headline inflation is above the 3% ceiling of the Bank target range. The two core measures the Bank prefers, CPI-trim at 1.8% and CPI-median at 1.9%, are both below the 2% target. Both facts are accurate, and the decision depends on which one the Bank believes will persist.\n\n## What the core measures are saying\n\nThe September report, released Oct. 19, came in 0.1 points below the 3.2% forecast in a Reuters poll. August was 3.0%. The monthly change was 0.1%, against 0.2% expected. CPI-trim eased to 1.8% from 1.9%, CPI-median to 1.9% from 2.0%, and CPI-common to 2.4% from 2.6%.\n\nThe gap between headline CPI and CPI-trim shows how far fuel has pulled the two apart. In February, headline inflation ran 0.5 points below CPI-trim. By September it ran 1.3 points above, the widest reading in the series.\n\nEnergy explains most of that gap. Gasoline prices were up 27.8% from a year earlier in September, according to figures drawn from Statistics Canada, and consumer prices excluding gasoline rose 2.2%. The core measures strip out or down-weight the largest price swings, so a fuel shock lifts headline inflation without lifting CPI-trim. WTI for December delivery traded near US$97.92 on Oct. 21, which keeps the fuel effect in the October and November data.\n\n## Why the Governor’s warning still matters\n\nGovernor Tiff Macklem said in Bangkok on Oct. 16 that “the risk that inflation broadens and becomes more persistent has gone up.” That sentence is about the path of core inflation, not its current level. A one-time fuel shock raises the price level once. It becomes a rate problem only if firms and workers begin to treat higher prices as permanent and build them into wages and contracts.\n\nThe September data does not yet show that. CPI-trim and CPI-median have both fallen since February. The labour market points the same way: the Oct. 9 Labour Force Survey recorded 68,300 net job losses and an unemployment rate of 6.5%. Weak hiring reduces the pressure for wage-led inflation.\n\nMarkets are not pricing that reading. Swaps put the odds of a hike near 78% on Oct. 20, up from about 60% earlier, according to Brown Brothers Harriman strategist Elias Haddad. Five Bay Street economists surveyed by Canadian Mortgage Professional expected a hold, and RBC economist Abbey Xu expects 2.25% through 2026. The September report does not show the broadening that the Governor described as the risk.\n\n## How a hike would reach mortgages and the dollar\n\nA hike reaches households in two stages. Variable-rate mortgages and lines of credit reprice at once, because they are priced off the policy rate. Fixed mortgage rates respond to Government of Canada bond yields, which tend to move on hike expectations, so part of a decision is often priced before it arrives.\n\nThe currency adds a second channel. The Federal Reserve raised its target range on Sept. 16 to 3.75% to 4.00%, which puts it 1.50 to 1.75 percentage points above the Bank of Canada rate. The Canadian dollar traded near 71.08 U.S. cents on Oct. 21, and USD/CAD moved to 1.4106 from 1.4075 after the CPI release. A weaker dollar raises the price of imports, which would feed back into the same headline number the Bank is trying to read through. The next CPI report, on Nov. 16, is the first test of whether the energy shock is spreading.",
+    "body": "Canadian consumer prices rose 3.1% in September from a year earlier, a number that arrives nine days before the Bank of Canada decides on Oct. 28 whether to raise a policy rate that stands at 2.25%. Headline inflation is above the 3% ceiling of the Bank target range. The two core measures the Bank prefers, CPI-trim at 1.8% and CPI-median at 1.9%, are both below the 2% target. Both facts are accurate, and the decision depends on which one the Bank believes will persist.\n\n## What the core measures are saying\n\nThe September report, released Oct. 19, came in 0.1 points below the 3.2% forecast in a Reuters poll. August was 3.0%. The monthly change was 0.1%, against 0.2% expected. CPI-trim eased to 1.8% from 1.9%, CPI-median to 1.9% from 2.0%, and CPI-common to 2.4% from 2.6%. {{down}} of the {{rows}} measures eased in September, and only headline CPI rose.\n\nThe gap between headline CPI and CPI-trim shows how far fuel has pulled the two apart. In February, headline inflation ran 0.5 points below CPI-trim. By September it ran 1.3 points above, the widest reading in the series.\n\nEnergy explains most of that gap. Gasoline prices were up 27.8% from a year earlier in September, according to figures drawn from Statistics Canada, and consumer prices excluding gasoline rose 2.2%. The core measures strip out or down-weight the largest price swings, so a fuel shock lifts headline inflation without lifting CPI-trim. WTI for December delivery traded near US$97.92 on Oct. 21, which keeps the fuel effect in the October and November data.\n\n## Why the Governor’s warning still matters\n\nGovernor Tiff Macklem said in Bangkok on Oct. 16 that “the risk that inflation broadens and becomes more persistent has gone up.” That sentence is about the path of core inflation, not its current level. A one-time fuel shock raises the price level once. It becomes a rate problem only if firms and workers begin to treat higher prices as permanent and build them into wages and contracts.\n\nThe September data does not yet show that. CPI-trim and CPI-median have both fallen since February. The labour market points the same way: the Oct. 9 Labour Force Survey recorded 68,300 net job losses and an unemployment rate of 6.5%. Weak hiring reduces the pressure for wage-led inflation.\n\nMarkets are not pricing that reading. Swaps put the odds of a hike near 78% on Oct. 20, up from about 60% earlier, according to Brown Brothers Harriman strategist Elias Haddad. Five Bay Street economists surveyed by Canadian Mortgage Professional expected a hold, and RBC economist Abbey Xu expects 2.25% through 2026. The September report does not show the broadening that the Governor described as the risk.\n\n## How a hike would reach mortgages and the dollar\n\nA hike reaches households in two stages. Variable-rate mortgages and lines of credit reprice at once, because they are priced off the policy rate. Fixed mortgage rates respond to Government of Canada bond yields, which tend to move on hike expectations, so part of a decision is often priced before it arrives.\n\nThe currency adds a second channel. The Federal Reserve raised its target range on Sept. 16 to 3.75% to 4.00%, which puts it 1.50 to 1.75 percentage points above the Bank of Canada rate. The Canadian dollar traded near 71.08 U.S. cents on Oct. 21, and USD/CAD moved to 1.4106 from 1.4075 after the CPI release. A weaker dollar raises the price of imports, which would feed back into the same headline number the Bank is trying to read through. The next CPI report, on Nov. 16, is the first test of whether the energy shock is spreading.",
     "numbers": [
       {
         "value": "3.1%",
@@ -64,6 +126,44 @@ export const SAMPLES = [
         "label": "Swaps-implied hike odds Oct 20"
       }
     ],
+    "chart": {
+      "type": "compare",
+      "title": "Canada inflation, year over year",
+      "headline": "3.1%",
+      "subtitle": "Headline against the core measures",
+      "unit": "% year over year",
+      "asof": "Sept. 2026",
+      "noun": "measures",
+      "decimals": 1,
+      "names": [
+        "August",
+        "September"
+      ],
+      "highlight": "Headline CPI",
+      "rows": [
+        {
+          "label": "Headline CPI",
+          "a": 3,
+          "b": 3.1
+        },
+        {
+          "label": "CPI-trim",
+          "a": 1.9,
+          "b": 1.8
+        },
+        {
+          "label": "CPI-median",
+          "a": 2,
+          "b": 1.9
+        },
+        {
+          "label": "CPI-common",
+          "a": 2.6,
+          "b": 2.4
+        }
+      ]
+    },
+    "non_independent": "",
     "tags": "entity:boc,entity:macklem,entity:statcan,theme:inflation-canada,theme:boc-rate-path"
   }
 ];

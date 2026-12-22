@@ -64,12 +64,19 @@ export function makeBody(words = 620) {
   return [`## What moved`, ...paras.slice(0, third), `## Why it matters for Canadian markets`, ...paras.slice(third, 2 * third), `## What to watch next`, ...paras.slice(2 * third)].join('\n\n');
 }
 
+// The default chart: values the default article states, so it passes the same checks a real one must.
+export const CHART = { type: 'bars', title: 'Weekly change by TSX group', headline: '+1.2%', subtitle: 'S&P/TSX SmallCap Index', unit: '% change', asof: 'Dec. 19, 2026', noun: 'groups', decimals: 1, highlight: 'Energy',
+  rows: [{ label: 'Energy', value: 3.4 }, { label: 'Materials', value: 1.9 }, { label: 'SmallCap Index', value: 1.2 }, { label: 'Financials', value: 0.8 }] };
+
 export function articleText(over = {}) {
   const a = {
+    subject: 'market',
+    chart: CHART,
+    nonIndependent: '',
     title: 'Canadian small caps gain 1.2% in a week as the Bank of Canada holds its rate at 2.25%',
     dek: 'The S&P/TSX SmallCap Index rose 1.2% in the week to December 19, led by energy producers. The Bank of Canada held its policy rate at 2.25% on December 10.',
     brief: [
-      'The S&P/TSX SmallCap Index rose 1.2% in the week to December 19. :: Energy producers supplied most of the gain.',
+      'The S&P/TSX SmallCap Index rose 1.2% in the week to December 19. :: Energy producers rose 3.4%, materials 1.9% and financials 0.8%.',
       'The Bank of Canada held its policy rate at 2.25% on December 10. :: It was the second straight hold.',
       'Housing starts were little changed in November. :: CMHC reported a seasonally adjusted annual pace of 245,000 units.',
       'Advancing issues outnumbered decliners on the TSX by 2 to 1. :: TMX Group data showed higher than average volume.',
@@ -83,7 +90,8 @@ export function articleText(over = {}) {
     tags: 'entity:bank-of-canada,theme:small-caps,theme:interest-rates',
     ...over,
   };
-  return `<title>${a.title}</title>\n<dek>${a.dek}</dek>\n<brief>\n${a.brief}\n</brief>\n<body>\n${a.body}\n</body>\n<numbers>${a.numbers}</numbers>\n<tags>${a.tags}</tags>`;
+  const chart = typeof a.chart === 'string' ? a.chart : JSON.stringify(a.chart);
+  return `<subject>${a.subject}</subject>\n<title>${a.title}</title>\n<dek>${a.dek}</dek>\n<brief>\n${a.brief}\n</brief>\n<body>\n${a.body}\n</body>\n<numbers>${a.numbers}</numbers>\n<chart>${chart}</chart>\n<non_independent>${a.nonIndependent}</non_independent>\n<tags>${a.tags}</tags>`;
 }
 
 const RESULTS = [
@@ -101,7 +109,7 @@ export function searchBlocks(id = 1) {
 }
 export function citedText(text, urls = RESULTS.map(r => r[0])) {
   return { type: 'text', text, citations: urls.map((url, k) => ({ type: 'web_search_result_location', url, title: RESULTS[k]?.[1] || 'x',
-    encrypted_index: `EI${k}`, cited_text: 'The S&P/TSX SmallCap Index rose 1.2% in the week; the policy rate stayed at 2.25%; housing starts were 245,000.' })) };
+    encrypted_index: `EI${k}`, cited_text: 'The S&P/TSX SmallCap Index rose 1.2% in the week; energy producers rose 3.4%, materials 1.9% and financials 0.8%; the policy rate stayed at 2.25%; housing starts were 245,000.' })) };
 }
 export const writeReply = (over, usage = { input_tokens: 20000, output_tokens: 1800, server_tool_use: { web_search_requests: 3 } }) =>
   ({ role: 'assistant', stop_reason: 'end_turn', content: [...searchBlocks(), citedText(articleText(over))], usage });

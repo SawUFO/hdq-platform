@@ -15,7 +15,7 @@ import { renderFundIntel } from './pages/fund-intel.js';
 import { renderSitemap, renderFeed } from './pages/feeds.js';
 import { renderNewsSitemap } from './pages/feeds-news.js';
 import { renderStandards } from './pages/standards.js';
-import { renderFundIntelIndex, renderFundIntelArticle } from './pages/fund-intel-requests.js';
+import { renderFundIntelIndex, renderFundIntelArticle, handleFundIntelOwner, handleFundIntelDelete } from './pages/fund-intel-requests.js';
 import { pageShell } from './shell.js';
 import { PUBLIC_MODE } from './config.js';
 import { renderSitemapFR } from './pages/feeds-fr.js';
@@ -338,6 +338,10 @@ export default {
       // They live in the Ask Worker's own store, never in the articles table, so no desk page,
       // feed, sitemap or issue count can pick one up. See src/pages/fund-intel-requests.js.
       if (path === '/fund-intel') return renderFundIntelIndex(env, request);
+      // The owner: pair a phone once, then delete an article from it. Both answer only to the owner key (see the page file).
+      if (path === '/fund-intel/owner') return handleFundIntelOwner(env, request);
+      const fundIntelDelete = path.match(/^\/fund-intel\/([a-z0-9][a-z0-9-]{6,118})\/delete$/);
+      if (fundIntelDelete) return handleFundIntelDelete(env, request, fundIntelDelete[1]);
       const fundIntelArticle = path.match(/^\/fund-intel\/([a-z0-9][a-z0-9-]{6,118})$/);
       if (fundIntelArticle) return renderFundIntelArticle(env, request, fundIntelArticle[1], notFound);
 

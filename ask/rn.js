@@ -12,10 +12,13 @@
 //   GET  /rn/get      ?slug=&owner=      -> {state, article}   used by the site Worker (service binding)
 //   GET  /rn/list     ?q=&limit=         -> {items}            permanent articles, newest first
 //   GET  /rn/health                      -> today's use against its caps
+//   POST /rn/owner    {key}              -> {ok}               is this the site owner's key? (called by the site Worker)
+//   POST /rn/delete   {part, key}        -> {ok}               owner only: takes an article off the site at once, keeps a private copy
 //
 // Each step is its own request so none outgrows the Workers CPU budget. State lives in the same R2
 // bucket as the Ask index, under rn/. Nothing here reads or writes the article database.
 import { SAMPLES } from './rn-style.js';
+import { normalizeChart, chartFacts, fillPlaceholders, handCounts, chartGrounding, PLACEHOLDERS } from './rn-chart.js';
 
 // ── Settings (the three caps can be overridden with Worker variables of the same name) ─────────────
 export const CFG = {
@@ -24,11 +27,12 @@ export const CFG = {
   DAILY_ARTICLES: 10,                  // articles per Toronto day, all visitors
   DAILY_USD: 6,                        // estimated spend per Toronto day (searches + tokens)
   PER_VISITOR_DAILY: 3,                // articles per visitor per day
-  MAX_SEARCHES: 5,                     // web searches while writing
-  VERIFY_SEARCHES: 3,                  // extra searches the checker may use
-  WRITE_TOKENS: 4500,
-  VERIFY_TOKENS: 4500,
+  MAX_SEARCHES: 6,                     // web searches while writing
+  VERIFY_SEARCHES: 4,                  // extra searches the checker may use
+  WRITE_TOKENS: 5500,
+  VERIFY_TOKENS: 5500,
   DRAFT_DAYS: 7,                       // an unshared draft is deleted after this
+  TRASH_DAYS: 30,                      // an article the owner deleted is kept privately this long, then removed for good
   DEDUPE_HOURS: 24,                    // same topic within this long reuses a shared article
   WORDS: { min: 480, target: 650, max: 850 },   // the archive's median daily article is 650 words of prose (middle 80%: 480 to 920)
   // Rough prices for the spend estimate only (USD): tokens per million, one search.
@@ -161,7 +165,8 @@ export function digest(blocks) {
 const tagText = (text, name) => { const m = String(text).match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, 'i')); return m ? m[1].trim() : ''; };
 export function parseFields(text) {
   const refuse = tagText(text, 'refuse');
-  const f = { refuse, title: '', dek: '', brief: [], body: '', numbers: [], tags: '' };
+  const f = { refuse, title: '', dek: '', brief: [], body: '', numbers: [], tags: '', kind: 'market', subject: '', subjectError: false,
+    nonIndependent: [], chart: null, chartError: '', handCounts: [], unresolved: [] };
   if (refuse) return f;
   f.title = tagText(text, 'title').replace(/\s+/g, ' ');
   f.dek = tagText(text, 'dek').replace(/\s+/g, ' ');
@@ -178,6 +183,25 @@ export function parseFields(text) {
     if (Array.isArray(arr)) f.numbers = arr.slice(0, 4).map(n => ({ value: String(n?.value ?? '').trim().slice(0, 16), label: String(n?.label ?? '').trim().slice(0, 80) })).filter(n => n.value && n.label);
   } catch { /* leaves numbers empty; the check reports it */ }
   f.tags = tagText(text, 'tags').split(/[,\s]+/).map(t => t.trim().toLowerCase()).filter(t => /^[a-z]+:[a-z0-9-]{2,40}$/.test(t)).slice(0, 8).join(',');
+  // What the article is about (the market, a firm or a product), and which cited sites are the firm's own or copies of its releases.
+  const sm = tagText(text, 'subject').replace(/\s+/g, ' ').match(/^(market|firm|product)\s*(?::\s*(.{1,80}))?$/i);
+  if (sm) { f.kind = sm[1].toLowerCase(); f.subject = (sm[2] || '').trim(); if (f.kind !== 'market' && !f.subject) f.subjectError = true; } else f.subjectError = true;
+  f.nonIndependent = tagText(text, 'non_independent').toLowerCase().split(/[\s,;]+/)
+    .map(h => h.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[\/?#].*$/, '')).filter(h => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(h)).slice(0, 20);
+  // The chart is data only. Counts and rankings the text takes from it are filled in here, never counted by the writer.
+  const rawChart = tagText(text, 'chart');
+  if (!rawChart) f.chartError = 'the article has no <chart>';
+  else {
+    let j = null; try { j = JSON.parse(rawChart); } catch { /* reported below */ }
+    const r = j ? normalizeChart(j) : { error: 'the <chart> is not valid JSON' };
+    if (r.chart) f.chart = r.chart; else f.chartError = r.error;
+  }
+  if (f.chart) f.handCounts = handCounts([f.title, f.dek, ...f.brief.map(b => `${b.lead} ${b.rest}`), f.body].join('\n'), f.chart.noun);
+  const facts = f.chart ? chartFacts(f.chart) : {}, unknown = new Set();
+  const fill = str => { const r = fillPlaceholders(str, facts); r.unknown.forEach(k => unknown.add(k)); return r.text; };
+  f.title = fill(f.title); f.dek = fill(f.dek); f.body = fill(f.body);
+  f.brief = f.brief.map(b => ({ lead: fill(b.lead), rest: fill(b.rest) }));
+  f.unresolved = [...unknown];
   return f;
 }
 
@@ -211,7 +235,63 @@ function figuresIn(text) {
   return out;
 }
 
-export function check(f, dg, words = CFG.WORDS, topic = '') {
+// ── Whose words are these? ──────────────────────────────────────────────────────────────────────
+// A press release is the issuer's own voice, and so is every site that copies it. An article about a firm must stand on
+// at least two sources that are none of those.
+const WIRE_HOSTS = ['newswire.ca', 'cnw.ca', 'prnewswire.com', 'businesswire.com', 'globenewswire.com', 'accesswire.com', 'newsfilecorp.com',
+  'einpresswire.com', 'prweb.com', 'marketwired.com', 'issuerdirect.com', 'webwire.com'];
+const COPY_HOSTS = ['6ix.com', 'stocktitan.net', 'finanznachrichten.de', 'einnews.com', 'openpr.com'];
+const COPY_PATH = /\/(?:pmn|pressreleases?)\/|news\/story\/(?:PRN|BW|GNW|CNW)-/i;
+const RELEASE_PATH = /\/(?:press-?releases?|news-?releases?|media-?releases?|newsroom|news-room|pressroom)(?:\/|-|$)/i;
+const OFFICIAL = /(?:^|\.)(?:gc\.ca|canada\.ca|gov\.[a-z]{2}\.ca|gov|gov\.uk|europa\.eu|bankofcanada\.ca|sedarplus\.ca|tmx\.com|ciro\.ca|osc\.ca)$/;
+const GENERIC_NAME = new Set(('the and of investments investment funds fund capital group financial management wealth asset assets global canada canadian bank banks banking ' +
+  'insurance corporation corp company co inc ltd limited partners advisors advisers advisory services securities trust etf etfs holdings international private').split(' '));
+export function subjectTokens(name) {
+  const toks = String(name || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean);
+  const keep = toks.filter(t => !GENERIC_NAME.has(t));
+  return [...new Set(keep.length ? keep : toks.slice(0, 1))].slice(0, 5);
+}
+// Two-letter names must match the whole site name (ia.ca); three letters may start it (rbcgam.com); longer names may also end or sit inside it.
+const labelMatches = (label, t) => label === t || (t.length >= 3 && label.startsWith(t)) || (t.length >= 5 && label.endsWith(t)) || (t.length >= 6 && label.includes(t));
+const runsOf8 = texts => {
+  const set = new Set();
+  for (const s of texts) { const w = String(s).toLowerCase().replace(/[^a-z0-9$%.\s]/g, ' ').split(/\s+/).filter(Boolean); for (let i = 0; i + 8 <= w.length; i++) set.add(w.slice(i, i + 8).join(' ')); }
+  return set;
+};
+export function independence(cites, f, topic = '') {
+  const declared = (f.nonIndependent || []).map(h => registrable(h));
+  const tokens = f.kind === 'market' ? [] : subjectTokens(f.subject || topic);
+  const flagged = new Map();
+  for (const c of cites) {
+    const host = hostOf(c.url); let path = ''; try { path = new URL(c.url).pathname; } catch { /* no path */ }
+    const reg = registrable(host), label = reg.split('.')[0];
+    let why = '';
+    if (declared.includes(reg)) why = "listed by the writer as the firm's own or a copy";
+    else if (WIRE_HOSTS.includes(reg)) why = 'a press-release wire';
+    else if (COPY_HOSTS.includes(reg) || COPY_PATH.test(path)) why = 'a copy of a press release';
+    else if (f.kind !== 'market') {
+      if (tokens.some(t => labelMatches(label, t))) why = "the firm's own site";
+      else if (RELEASE_PATH.test(path) && !OFFICIAL.test(host)) why = 'a press release page';
+    }
+    if (why) flagged.set(c.url, why);
+  }
+  // A page that repeats a sentence cited from a flagged page is a copy of it.
+  const bad = runsOf8(cites.filter(c => flagged.has(c.url)).flatMap(c => c.cited || []));
+  if (bad.size) for (const c of cites) if (!flagged.has(c.url) && [...runsOf8(c.cited || [])].some(x => bad.has(x))) flagged.set(c.url, 'repeats a press release');
+  const kept = cites.filter(c => !flagged.has(c.url));
+  return { independent: new Set(kept.map(c => registrable(hostOf(c.url)))).size, flagged };
+}
+// Sales wording, wherever it comes from. Firm superlatives are allowed only when the sentence attributes them.
+const PROMO_ALWAYS = /\b(?:industry|market|category)[- ]leading\b|\bbest[- ]in[- ]class\b|\bworld[- ]class\b|\baward[- ]winning\b|\bstate[- ]of[- ]the[- ]art\b|\bcutting[- ]edge\b|\bpremier\s+(?:provider|wealth|firm|manager|platform|partner|destination|independent)\b|\bunparalleled\b|\bcementing\b|\b(?:pleased|proud|excited|delighted|thrilled) to\b|\bcommitted to (?:delivering|helping|providing|empowering|serving)\b|\btrusted (?:partner|name|provider|advis[eo]r)\b/i;
+const FIRM_SUPERLATIVE = /\b(?:largest|biggest|leading|top[- ]ranked|number[- ]one|first[- ]ranked)\s+(?:independent|non-bank|bank-owned|asset managers?|wealth managers?|wealth management|fund (?:companies|managers|families)|providers?|dealers?|insurers?|firms?|managers?)\b/i;
+const ATTRIBUTION = /\b(?:said|says|according to|described|describes|calls itself|called itself|reported|reports|stated|states|claimed|claims|ranked by|ranks|ranking|as measured by|based on)\b/i;
+const ABOUT_FIRM = /\b(?:about (?:the )?(?:firm|company|manager|fund company|business)|(?:firm|company|corporate|business|manager) (?:context|profile|overview|background|snapshot|history)|who (?:is|are) )/i;
+// A heading that opens "About ..." is a profile of whoever follows, unless it opens a figure ("About half of the series ...").
+const ABOUT_HEAD = /^about\s+(?!\$?\d|half\b|a (?:third|quarter|fifth|dozen)\b|(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i;
+
+export function check(f0, dg, words = CFG.WORDS, topic = '') {
+  // Fields from an article written before these rules existed lack the new ones; read them as "no chart", "market".
+  const f = { kind: 'market', subject: '', subjectError: false, nonIndependent: [], chart: null, chartError: 'the article has no <chart>', handCounts: [], unresolved: [], ...f0 };
   const hard = [], soft = [];
   if (!f.title || f.title.length < 30 || f.title.length > 160) hard.push(`headline is ${f.title.length} characters; it must be 30 to 160`);
   if (/\?\s*$/.test(f.title)) hard.push('headline is a question');
@@ -228,6 +308,22 @@ export function check(f, dg, words = CFG.WORDS, topic = '') {
   if (/[<>]/.test([f.title, f.dek, ...f.brief.map(b => `${b.lead} ${b.rest}`), ...f.numbers.map(n => `${n.value} ${n.label}`)].join('\n'))) hard.push('angle brackets are not allowed in the headline, standfirst, brief or key numbers');
   if (longQuote(all)) hard.push('a quotation is longer than 12 words');
   if (dg.domains.size < 2) hard.push(`only ${dg.domains.size} distinct cited source${dg.domains.size === 1 ? '' : 's'}; at least 2 are required`);
+  const ind = independence(dg.cites, f, topic);
+  if (ind.independent < 2) hard.push(`only ${ind.independent} cited source${ind.independent === 1 ? ' is' : 's are'} independent of ${f.kind === 'market' ? 'whoever issued them' : 'the firm'} (press releases, wire copies, a firm's own pages and copies of them count as the firm's own${ind.flagged.size ? '; set aside: ' + [...ind.flagged].slice(0, 4).map(([u, why]) => `${hostOf(u)} (${why})`).join(', ') : ''}); at least 2 are required`);
+  // Whose voice it is in: no sales wording, no firm profile, nothing a firm says about itself stated as fact.
+  const promo = new Set();
+  for (const sentence of bare.split(/(?<=[.!?])\s+|\n+/)) {
+    const m = sentence.match(PROMO_ALWAYS); if (m) promo.add(`promotional wording ("${m[0].toLowerCase()}")`);
+    const g = sentence.match(FIRM_SUPERLATIVE); if (g && !ATTRIBUTION.test(sentence)) promo.add(`a superlative about a firm stated as fact ("${g[0].toLowerCase()}"); attribute it to the firm or leave it out`);
+  }
+  hard.push(...promo);
+  for (const h of f.body.matchAll(/^#{2,3}\s+(.+)$/gm)) if (ABOUT_FIRM.test(h[1]) || ABOUT_HEAD.test(h[1].trim())) hard.push(`a section about the firm itself ("${h[1].slice(0, 40)}") is not allowed`);
+  if (f.subjectError) hard.push('the <subject> tag must read market, firm: Name or product: Name');
+  // The chart, and the counts that come from it.
+  if (f.chartError) hard.push(f.chartError);
+  else if (f.chart) hard.push(...chartGrounding(f.chart, [f.title, f.dek, ...f.brief.map(b => `${b.lead} ${b.rest}`), f.body, ...f.numbers.map(n => `${n.value} ${n.label}`)].join('\n')));
+  if (f.unresolved.length) hard.push(`placeholder${f.unresolved.length > 1 ? 's' : ''} that cannot be filled: ${f.unresolved.map(k => `{{${k}}}`).join(', ')}; the ones available are ${PLACEHOLDERS.map(p => `{{${p}}}`).join(' ')} (up and down only for a compare chart)`);
+  if (f.handCounts.length) hard.push(`a count of the chart's ${f.chart?.noun || 'rows'} is written by hand ("${f.handCounts.join('", "')}"); use {{rows}}, {{zero}}, {{positive}}, {{negative}}, {{up}} or {{down}} so the code counts them`);
   // Soft: figures that do not appear in anything the model cited. The checker is told; it does not fail the piece.
   const pool = (dg.cites.flatMap(c => [c.title, ...c.cited]).join(' ') + ' ' + topic).replace(/[$,]/g, '');
   const missing = [...figuresIn(all)].filter(x => !pool.includes(x));
@@ -248,6 +344,8 @@ export function buildArticle(f, dg, nowMs, part) {
     brief_html: '<ul>' + f.brief.map(b => `<li><strong>${inlineMd(b.lead)}</strong><span> ${inlineMd(b.rest)}</span></li>`).join('') + '</ul>',
     body_html: mdToHtml(f.body),
     key_numbers: JSON.stringify(f.numbers),
+    chart: f.chart || null,
+    subject: f.kind === 'market' ? '' : `${f.kind}: ${f.subject}`,
     tags: f.tags,
     sources,
     sources_text: `Sources: ${names.join(', ')}. Retrieved ${shortDate(nowMs)}.`,
@@ -258,47 +356,65 @@ export function buildArticle(f, dg, nowMs, part) {
 }
 
 // ── Prompts ─────────────────────────────────────────────────────────────────────────────────────
-const exampleOf = s => `<example>\n<title>${s.title}</title>\n<dek>${s.dek}</dek>\n<brief>\n${s.brief.join('\n')}\n</brief>\n<body>\n${s.body}\n</body>\n<numbers>${JSON.stringify(s.numbers)}</numbers>\n<tags>${s.tags}</tags>\n</example>`;
+const exampleOf = x => `<example>\n<subject>${x.subject || 'market'}</subject>\n<title>${x.title}</title>\n<dek>${x.dek}</dek>\n<brief>\n${x.brief.join('\n')}\n</brief>\n<body>\n${x.body}\n</body>\n<numbers>${JSON.stringify(x.numbers)}</numbers>\n<chart>${JSON.stringify(x.chart)}</chart>\n<non_independent>${x.non_independent || ''}</non_independent>\n<tags>${x.tags}</tags>\n</example>`;
 
 export function writerSystem(words = CFG.WORDS) {
   return `You are the news desk of HDQ Publishing Canada, an independent financial news publication read by Canadian financial advisers and their clients.
 
 TASK
-A reader named a topic. Write one ordinary HDQ news article about what is happening right now that bears on it. The article is not written for the reader, for any client or for any firm. It is the same article any reader would get, and it will be published on hdq.ca beside the daily editions.
+A reader named a topic. Write one ordinary HDQ news article about what is happening right now that bears on it. The article is not written for the reader, for any client or for any firm. It is the same article any reader would get, and it will be published on hdq.ca beside the daily editions. HDQ never writes at an issuer's request and never promotes anyone, so the article must read as independent reporting.
 
 HOW TO WORK
-1. Search first. Find the latest reporting and data on the topic and on what is driving it today. Prefer primary sources (Bank of Canada, Statistics Canada, TMX Group and other exchanges, central banks, regulators, company filings and releases) and established news organizations. Prefer items from the last 7 days; use older material only for context and give its date.
-2. If the topic names a specific fund, ETF, stock, bond or product, write about the market, sector or theme it belongs to. Use the name only to identify that category. Never rate, compare, recommend or promote a product.
+1. Search first. Find the latest reporting and data on the topic and on what is driving it today. Prefer primary sources (Bank of Canada, Statistics Canada, TMX Group and other exchanges, central banks, regulators, company filings) and established news organizations. Prefer items from the last 7 days; use older material only for context and give its date.
+2. Decide what the reader typed.
+   a. A market, sector, theme, economic series or asset class: write about it. <subject>market</subject>
+   b. A named fund, ETF, stock, bond or product: write about the market, sector or theme it belongs to, and use the name only to identify that category. Never rate, compare, recommend or promote a product. <subject>product: Name</subject>
+   c. A named firm (an asset manager, bank, insurer, dealer, platform or other company): apply the news test. Write about the firm only if news organizations or public bodies that are not the firm, not a press-release wire and not a copy of a release have reported something about it in the last 30 days (results, a regulatory decision, a deal, a lawsuit, a leadership change, a product or fee change, a market move). Then write a straight news article about that event. <subject>firm: Name</subject>. A firm's own release can tell you what it said; it cannot be the reason to write. If the only reporting is the firm's own releases and pages (or wire and mirror copies of them), do not write about the firm: write about the market story the release belongs to, with the firm as one of several named examples, and <subject>market</subject>. If there is neither independent reporting nor a market story with at least two independent sources, reply with only <refuse>No news on that today. Try a topic or a market theme.</refuse>
+   Good news and bad news get exactly the same neutral treatment. A firm is never praised and never discredited.
 3. Canadian primacy. Where a Canadian and a global reading of the same story differ, lead with the Canadian implication.
-4. Then write the article in the format below. Output nothing before it and nothing after it.
+4. Find the chart data while you search (see CHART). Then write the article in the format below. Output nothing before it and nothing after it.
 
 STANDARDS (not negotiable)
-- Every number, date and attribution comes from a page you read in this session. Never estimate, round up or fill a gap from memory. If you cannot find a figure, leave it out.
+- Every number, date and attribution comes from a page you read in this session. Never estimate, round up or fill a gap from memory. If you cannot find a figure, leave it out. Copy fund names, tickers, series and product names exactly as the source gives them; never complete or guess a name from a ticker.
 - Name the source inside the sentence ("Statistics Canada reported ..."). Never "some analysts", "experts say", "sources say" or unnamed sources.
 - Give the date of any figure that is not from today or yesterday. Say in the first paragraph what happened and as of when.
 - State facts. Do not recommend, rate or predict. No buy, sell or hold language. Do not address the reader ("you", "your clients", "advisers should"). No sales language, no calls to action, no mention of HDQ's services.
+- A firm's own words are claims. Attribute each one to the firm ("iA Clarington said ...") and report only what it says happened. Never repeat how a firm describes itself: no boilerplate, no "leading", "largest", "trusted", "award-winning" or similar unless a named independent source or ranking says it, and then name that source in the sentence. No section about the firm itself ("About the company", "Firm profile", "Background").
+- Independent context is required. At least two of your cited sources must be independent of the firm or issuer the story is about: not its releases, not its website, not a wire or mirror copy of a release. Say what the figures mean against peers, a prior period, the regulator or the wider market, from those independent sources.
 - No allegations about named private individuals, and nothing about anyone's personal finances.
-- Report; do not model. Give the figures the sources give, with their dates. Do not build scenarios, estimates or calculations of your own (the difference between two sourced figures is fine if you state both), and never write "HDQ calculated". There are no charts, so never refer to one.
+- Report; do not model. Give the figures the sources give, with their dates. Do not build scenarios, estimates or calculations of your own (the difference between two sourced figures is fine if you state both), and never write "HDQ calculated".
 - No quotation longer than 12 words, and at most one short quotation per source. Paraphrase everything else.
 - House style: third person, plain declarative sentences, numbers as figures with units and the period they cover. No em dashes, no rhetorical questions, no exclamation marks, no filler openings, no bullet lists in the body. Headline and section headings in sentence case.
 - Length: the body is ${words.min} to ${words.max} words (aim for about ${words.target}) in two to four sections, each with a ## heading.
 
+CHART
+Every article carries exactly one chart. You supply its data only; the page draws it. Plan it while you research and write the article around it.
+- Use only figures that a page you read states, in one unit, on a comparable basis (the same measure and period). Never compute, model or estimate a plotted value.
+- bars: one measure across 3 to 12 categories, ranked or grouped (funds, banks, sectors, provinces). line: one measure over time, 4 to 24 points, oldest first. compare: the same categories in two periods or two measures, 2 to 8 rows, with "names" for the two series.
+- Include every item the source gives for the comparison, not a convenient subset, or say in the article why only some are shown.
+- The article must state the chart's headline figure and at least half of the plotted values, and must name at least half of the row labels, so every plotted number can be traced in the text.
+- Counts and rankings come from the chart, not from you. Never count rows, never tally how many are zero, up, down, positive or negative, and never write "N of the M". Where the text needs one, write a placeholder and the code fills it in: {{rows}} {{zero}} {{positive}} {{negative}} {{up}} {{down}} (compare only) {{max_label}} {{max_value}} {{min_label}} {{min_value}} {{first_value}} {{last_value}} {{change}}. Example: "{{zero}} of the {{rows}} series have no distribution" (a bars chart whose values are the distributions).
+- If no honest chart can be built from sourced figures, do not write the article; reply with only <refuse>No news on that today. Try a topic or a market theme.</refuse>
+
 IF YOU CANNOT WRITE IT
-If the topic is not about finance, markets, the economy, tax, retirement or wealth; or asks for personal advice, or for an article about a named private person; or you cannot find at least three reliable, current sources, reply with only <refuse>one short sentence the reader will see</refuse>.
+If the topic is not about finance, markets, the economy, tax, retirement or wealth; or asks for personal advice, or for an article about a named private person; or you cannot find at least three reliable, current sources, or the news test or the chart cannot be met, reply with only <refuse>one short sentence the reader will see</refuse>.
 
 FORMAT (exactly these tags, in this order)
+<subject>market | firm: Name | product: Name</subject>
 <title>One headline, 60 to 120 characters, that states the finding with its number. Not a question.</title>
 <dek>Two sentences, 150 to 300 characters.</dek>
 <brief>
 Four or five lines. Each line is: a complete first sentence stating a fact with its number :: one sentence of context
 </brief>
 <body>
-Markdown. Paragraphs separated by blank lines, ## section headings, **bold** only for a key figure. No links, no footnotes, no bracketed citations.
+Markdown. Paragraphs separated by blank lines, ## section headings, **bold** only for a key figure. No links, no footnotes, no bracketed citations. Do not refer to "the chart" or "the graphic"; the chart sits beside the text.
 </body>
 <numbers>[{"value":"3.2%","label":"Canada's CPI, November, year over year"}, ...]</numbers>   three or four figures; value at most 12 characters; label at most 70 characters and it includes the date or period
+<chart>{"type":"bars","title":"Up to 56 characters","headline":"A figure, at most 14 characters","subtitle":"Up to 56 characters","unit":"% change","asof":"Oct. 20, 2026","noun":"stocks","decimals":1,"highlight":"One row label","rows":[{"label":"Name","value":1.3}, ...]}</chart>   JSON on one line. For compare add "names":["Oct. 2025","Oct. 2026"] and give each row {"label":"Name","a":1.0,"b":1.3}. noun is what the rows are, in lower-case plural words. Labels at most 24 characters.
+<non_independent>comma-separated domains you cited that are the firm's or issuer's own, a press-release wire, or a copy of a release; empty if none</non_independent>
 <tags>entity:bank-of-canada,theme:inflation,...</tags>   three to six lowercase tags of the form entity:slug or theme:slug
 
-EXAMPLES OF THE HOUSE VOICE AND SHAPE (never reuse their facts; they were written with charts and sources you do not have)
+EXAMPLES OF THE HOUSE VOICE AND SHAPE (never reuse their facts; they were written from sources you do not have)
 ${SAMPLES.map(exampleOf).join('\n\n')}`;
 }
 
@@ -309,16 +425,21 @@ export function writerUser(topic, nowMs) {
 export function verifyUser(soft, words = CFG.WORDS) {
   return `Audit the article you just wrote before it is published under HDQ's name. Work from the pages you read in this session; search again only if you must.
 
-For every number, date, name, title, place and attribution in the headline, standfirst, brief, body and key numbers, decide whether a page you read states it. Also check:
+For every number, date, name, title, place and attribution in the headline, standfirst, brief, body, key numbers and chart, decide whether a page you read states it. Also check:
 - the as-of date is right and no figure is older than the article implies;
 - no claim goes further than its source does, and comparisons use matching periods and units;
 - every attribution names its source, with no vague wording;
 - nothing recommends, predicts, rates or addresses the reader, and nothing sells;
+- every fund, series, product and company name is exactly as a source gives it (a ticker is never completed from memory), and no name is attached to the wrong ticker;
+- the chart: every row label and value is stated by a page you read, in one unit and on one basis; no row the source gives for that comparison has been left out; nothing plotted was computed or estimated; the unit, as-of date and noun are right;
+- counts and rankings: any number that counts or ranks the chart's rows is a placeholder ({{rows}}, {{zero}}, {{up}} and the like), never typed by hand, and the sentence around it still reads correctly for the chart's actual values;
+- independence: at least two cited sources are independent of the firm or issuer the story is about; the <non_independent> tag lists every cited site that is the firm's or issuer's own, a press-release wire or a copy of a release; the <subject> tag is right (a story whose news is one firm's own announcement is firm: Name, and needs independent reporting of it, otherwise it must be rewritten as a market story);
+- whose voice it is: a firm's statements about itself are attributed to it and limited to what it says happened; there is no boilerplate, no self-praise, no superlative about a firm unless a named independent source says it, and no section about the firm itself;
 - the body is ${words.min} to ${words.max} words, with no em dashes, no quotation longer than 12 words and no links.
-${soft.length ? `\nAn automatic scan flagged these (they may be false alarms; check each): ${soft.join('; ')}.\n` : ''}
+${soft.length ? `\nAn automatic scan flagged these (some may be false alarms; check each, and fix every one that is real): ${soft.join('; ')}.\n` : ''}
 Reply in exactly one of these ways.
 1. <verdict>PASS</verdict> alone, only if you found nothing to change.
-2. <verdict>FIX</verdict><problems>one line per problem and what you changed</problems> followed by the complete corrected article in the same tags as before (title, dek, brief, body, numbers, tags). Remove any claim you cannot support from the pages; never replace it with another unsupported one.
+2. <verdict>FIX</verdict><problems>one line per problem and what you changed</problems> followed by the complete corrected article in the same tags as before (subject, title, dek, brief, body, numbers, chart, non_independent, tags). Always include the chart and every other tag in full, even where unchanged. Remove any claim you cannot support from the pages; never replace it with another unsupported one.
 3. <verdict>FAIL</verdict><problems>why</problems> if the article cannot be made accurate from the pages you read.`;
 }
 
@@ -522,6 +643,25 @@ export function createRn(deps = {}) {
     }
   }
 
+  // ── the owner: a key only HDQ's owner holds, checked against its SHA-256 (the key itself is never stored) ──
+  async function ownerOk(env, key) {
+    const k = String(key || '').toLowerCase(), want = String(env.OWNER_KEY_SHA256 || '').toLowerCase();
+    if (!/^[a-f0-9]{32}$/.test(k) || !/^[a-f0-9]{64}$/.test(want)) return false;
+    const got = await sha(k);
+    let diff = 0; for (let i = 0; i < 64; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+    return diff === 0;
+  }
+  // Off the site at once. A private copy is kept for CFG.TRASH_DAYS so a slip can be undone, then it is purged by sweep().
+  async function takeDown(env, part) {
+    const perm = await getJson(env, `rn/p/${part}.json`);
+    const draft = perm ? null : await getJson(env, `rn/d/${part}.json`);
+    const record = perm || draft;
+    if (!record) return false;
+    await putJson(env, `rn/x/${part}.json`, { removed: torontoStamp(d.now()), state: perm ? 'permanent' : 'draft', record });
+    await env.INDEX.delete([`rn/p/${part}.json`, `rn/d/${part}.json`]);
+    return true;
+  }
+
   // ── drafts, sharing, listing ────────────────────────────────────────────────────────────────
   async function promote(env, part, dr) {
     const a = dr.article;
@@ -567,6 +707,7 @@ export function createRn(deps = {}) {
     await old('rn/j/', 86400e3);
     await old('rn/flight/', 3600e3);
     await old('rn/lim/', 3 * 86400e3, k => k.includes(`/${today}/`));
+    await old('rn/x/', CFG.TRASH_DAYS * 86400e3);
   }
 
   // ── streaming (a heartbeat keeps the connection from looking idle during the long Claude call) ──
@@ -597,6 +738,16 @@ export function createRn(deps = {}) {
     if (route === '/list' && request.method === 'GET') {
       if (ctx?.waitUntil) ctx.waitUntil(sweep(env).catch(() => {}));
       return c.json({ items: await list(env, (url.searchParams.get('q') || '').slice(0, 80), Math.min(60, +url.searchParams.get('limit') || 24)) });
+    }
+    // Owner routes. They are called by the site Worker over a service binding (no Origin header) and are open only to
+    // whoever holds the key, so they sit before the origin check.
+    if (post && (route === '/owner' || route === '/delete')) {
+      const ob = await request.json().catch(() => ({}));
+      if (!(await ownerOk(env, ob.key))) return c.json({ error: 'Not allowed.', code: 'forbidden' }, 403);
+      if (route === '/owner') return c.json({ ok: true });
+      const part = String(ob.part || '');
+      if (!PART.test(part) || !(await takeDown(env, part))) return c.json({ error: 'Not found' }, 404);
+      return c.json({ ok: true });
     }
     if (!post || !['/start', '/write', '/verify', '/promote'].includes(route)) return c.json({ error: 'Not found' }, 404);
     if (!c.origins.includes(c.origin)) return c.json({ error: 'Not allowed from this site.' }, 403);
