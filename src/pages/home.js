@@ -209,9 +209,9 @@ export async function renderHome(env) {
 ${fr ? '' : `    <a href="${fr ? FR_STATIC.fundIntel : '/fund-intel'}" class="division-card">
       <div class="division-number">02 / Intelligence</div>
       <div class="division-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></div>
-      <div class="division-name">Ask HDQ</div>
-      <div class="division-desc">Ask a question, get an answer built only from public records: OSFI, Statistics Canada, CRA, budgets, lobbying registries and court decisions.</div>
-      <div class="division-link">Ask a question &rarr;</div>
+      <div class="division-name">Fund Intel</div>
+      <div class="division-desc">Name a fund, a sector or a market theme and get the news article on what is moving it today, with its sources.</div>
+      <div class="division-link">Name a topic &rarr;</div>
     </a>`}
     <a href="${institutionalHref(lang)}" class="division-card">
       <div class="division-number">${fr ? FR_ABOUT.cardFirms.num : '03 / Institutions'}</div>

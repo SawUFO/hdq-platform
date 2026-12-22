@@ -166,8 +166,10 @@ export async function renderArticle(env, slug, authed = true, options = {}) {
 
   const issueNo = await getArticleIssueNo(env, article.published_at);
   const advisor = authed && advisorContract.isAdvisorArticle(article);
-  const reporting = authed && PUBLIC_MODE ? await sourceLinkedArticle(article, env, advisor)
-    : { body: article.body_html, sources: escHtml(article.sources_text || '') };
+  // options.plainSources: the body and sources are shown exactly as stored, without the documentary
+  // source-link rewriting (used by Fund Intel articles, which carry their own source links).
+  const reporting = authed && PUBLIC_MODE && !options.plainSources ? await sourceLinkedArticle(article, env, advisor)
+    : { body: article.body_html, sources: options.sourcesHtml ?? escHtml(article.sources_text || '') };
 
   const related = options.sidebarHtml === undefined ? await env.DB.prepare(`
     SELECT * FROM articles
@@ -180,7 +182,8 @@ export async function renderArticle(env, slug, authed = true, options = {}) {
   const keyNumbers = jsonKeyNumbers(article.key_numbers);
   const caption = article.hero_caption || 'Photo: iStock.';
 
-  const heroHtml = `
+  // options.heroHtml replaces the photo block (Fund Intel articles use a headline on solid blue).
+  const heroHtml = options.heroHtml ?? `
 <div class="article-hero">
   <img src="https://assets.hdq.ca/${escHtml(article.hero_image)}" alt="${escHtml(article.title)}" loading="eager">
 </div>
@@ -254,9 +257,10 @@ export async function renderArticle(env, slug, authed = true, options = {}) {
   </div>
 </div>` : '';
 
-  const titleHtml = `<h1 class="article-headline" id="article-headline">${escHtml(article.title)}</h1>`;
+  // options.heroOwnsTitle: the supplied hero already carries the <h1>, so it is not printed twice.
+  const titleHtml = options.heroOwnsTitle ? '' : `<h1 class="article-headline" id="article-headline">${escHtml(article.title)}</h1>`;
   const body = `
-${lockedOverlay}
+${lockedOverlay}${options.bannerHtml || ''}
 <main>
   <div class="article-wrap${advisor ? ' article-wrap--advisor' : ''}">
     <article aria-labelledby="article-headline">${advisor ? `
@@ -284,7 +288,7 @@ ${lockedOverlay}
         <div class="sources-label">${fr ? FR_UI.sources : 'Sources'}</div>
         <p class="sources-text">${reporting.sources}</p>
       </div>` : ''}
-      ${authed ? `
+      ${authed ? `${options.noticeHtml || ''}
       <div class="edu-disclaimer">
         <strong>${fr ? FR_ARTICLE.sidebarStrong : 'Educational content only.'}</strong> ${fr ? FR_ARTICLE.eduBody : 'This article is published for informational and professional development purposes. It does not constitute investment advice, financial planning advice, or a recommendation to buy or sell any security. Canadian advisors should apply their own professional judgment.'} <a href="${fr ? FR_STATIC.legal : '/hdq-legal'}" style="color:var(--navy-700);text-decoration:underline;">${fr ? FR_ARTICLE.fullDisclaimer : 'Full disclaimer'}</a>.
       </div>
@@ -317,15 +321,15 @@ ${membershipFooterBand(lang)}`;
     // the index entirely. French build brief §8.
     canonical: `https://hdq.ca/${fr ? 'fr/' : ''}${article.slug}`,
     metaDescription: article.dek || '',
-    robots: 'index, follow',
+    robots: options.robots ?? 'index, follow',
     ogType: 'article',
-    ogImage: `https://assets.hdq.ca/${article.hero_image}`,
+    ogImage: options.ogImage ?? `https://assets.hdq.ca/${article.hero_image}`,
     publishedTime: article.published_at,
     section: deskDisplay(article.desk, lang),
     extraHead: articleSchemaTag(article, lang),
-    extraStyle: ARTICLE_CSS + lockedOverlayCSS + (advisor ? ADVISOR_CSS + CITATION_CSS + (options.extraStyle || '') : ''),
+    extraStyle: ARTICLE_CSS + lockedOverlayCSS + (advisor ? ADVISOR_CSS + CITATION_CSS + (options.extraStyle || '') : '') + (options.pageStyle || ''),
     extraScript: advisor ? '<script src="/hdq-documentary-citations.js" defer></script>' + (options.extraScript || '')
-      : authed ? articleScripts(article, lang) : '',
+      : authed ? articleScripts(article, lang) + (options.footerScript || '') : '',
     bodyClass: authed ? '' : 'overlay-active',
     lang,
     // Renders only when a counterpart row exists — French build brief §6.

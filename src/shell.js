@@ -163,7 +163,7 @@ export function pageShell(bodyHtml, opts = {}) {
     { href: aboutHref,                      label: FR_UI.about,    key: 'about' },
   ] : [
     { href: '/news',                        label: 'News',                key: 'news' },
-    { href: '/fund-intel',                  label: 'Ask HDQ',             key: 'fund-intel' },
+    { href: '/fund-intel',                  label: 'Fund Intel',          key: 'fund-intel' },
     { href: '/charts',                      label: 'Charts',              key: 'charts' },
     { href: '/archive',                     label: 'Archives',            key: 'archive' },
     { href: institutionalHref('en'),        label: instLabel,             key: 'institutional' },
@@ -489,6 +489,7 @@ export const DESK_DISPLAY = {
   thread:    'Daily Thread',
   weekend:   'Weekend Edition',
   month:     'Month at a Glance',
+  fundintel:  'Fund Intel',
 };
 
 export const DESK_CAT_CLASS = {
@@ -500,6 +501,7 @@ export const DESK_CAT_CLASS = {
   thread:    'cat-thread',
   weekend:   'cat-weekend',
   month:     'cat-month',
+  fundintel:  'cat-thread',
 };
 
 /**
@@ -550,6 +552,7 @@ export function deskHref(desk, lang = 'en') {
     thread:    '/daily-thread',
     weekend:   '/weekend',
     month:     '/month-at-a-glance',
+    fundintel:  '/fund-intel',
   };
   return map[desk] || '/news';
 }

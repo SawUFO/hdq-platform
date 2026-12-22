@@ -15,6 +15,7 @@ import { renderFundIntel } from './pages/fund-intel.js';
 import { renderSitemap, renderFeed } from './pages/feeds.js';
 import { renderNewsSitemap } from './pages/feeds-news.js';
 import { renderStandards } from './pages/standards.js';
+import { renderFundIntelIndex, renderFundIntelArticle } from './pages/fund-intel-requests.js';
 import { pageShell } from './shell.js';
 import { PUBLIC_MODE } from './config.js';
 import { renderSitemapFR } from './pages/feeds-fr.js';
@@ -330,7 +331,15 @@ export default {
       // ── Archive, charts, fund intel ───────────────────────────────────────
       if (path === '/archive' || path === '/hdq-archive') return renderArchive(env, url.searchParams, authed);
       if (path === '/charts') return renderCharts(env, url.searchParams, authed);
-      if (path === '/fund-intel' || path === '/ask') return renderFundIntel(env, authed);
+      // The earlier Ask HDQ page is no longer linked; it stays reachable here, unchanged.
+      if (path === '/ask') return renderFundIntel(env, authed);
+
+      // ── Fund Intel: news articles written on request (English only) ────────
+      // They live in the Ask Worker's own store, never in the articles table, so no desk page,
+      // feed, sitemap or issue count can pick one up. See src/pages/fund-intel-requests.js.
+      if (path === '/fund-intel') return renderFundIntelIndex(env, request);
+      const fundIntelArticle = path.match(/^\/fund-intel\/([a-z0-9][a-z0-9-]{6,118})$/);
+      if (fundIntelArticle) return renderFundIntelArticle(env, request, fundIntelArticle[1], notFound);
 
       // ── Articles ──────────────────────────────────────────────────────────
       const articleMatch = path.match(/^\/(\d{4}\/\d{2}\/\d{2}\/.+)$/);

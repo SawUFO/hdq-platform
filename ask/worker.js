@@ -11,6 +11,7 @@
 // The browser runs plan → searches → answer as separate calls so each stays inside the
 // Workers Free CPU budget. Evidence is always re-read here from R2 by record number.
 import { openIndex, search, record, prepareHdq, searchHdq, HDQ_LABEL } from './engine.js';
+import { rn } from './rn.js';
 
 const MODEL = 'claude-sonnet-4-6';
 const ORIGINS = ['https://hdq.ca', 'https://www.hdq.ca'];
@@ -29,7 +30,7 @@ let state = { checked: 0, build: null, ix: null, hdq: null, hdqEtag: null };
 let jwks = null;
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin') || '';
     const cors = {
@@ -45,6 +46,8 @@ export default {
     try {
       const path = url.pathname;
       if (path.startsWith('/ingest/')) return await ingest(request, env, path, json);
+      // "Fund Intel": news articles written on request (ask/rn.js). Needs no archive index, so it comes first.
+      if (path.startsWith('/rn/')) return await rn.handle(request, env, ctx, url, { json, origin, cors, origins: ORIGINS });
       if (path === '/health') {
         const ready = await load(env);
         return json({ ok: !!ready, build: state.build, records: state.ix?.n || 0,

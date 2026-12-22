@@ -1,6 +1,7 @@
 /**
  * Ask HDQ — src/pages/fund-intel.js
- * Routes: /fund-intel (canonical, replaces the former Fund Intel page) and /ask
+ * Route: /ask only. It replaced the former Fund Intel page at /fund-intel, and /fund-intel is now Fund Intel
+ * again (articles written on request, src/pages/fund-intel-requests.js). This page is no longer linked.
  *
  * An advisor asks a question; the hdq-ask Worker (ask/worker.js) plans archive searches,
  * runs them over HDQ's archive of public records, and writes an answer that cites only

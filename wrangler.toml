@@ -20,6 +20,14 @@ database_id = "026e3b25-32fc-4a5f-bdea-44eebb8470e1"
 directory = "./static"
 binding = "ASSETS"
 
+# ── Fund Intel (articles written on request) ───────────────────────────────────
+# The writer, its caps and its storage live in the hdq-ask Worker (ask/). This binding lets the site read
+# those articles without a public round trip. If it is ever removed, src/pages/fund-intel-requests.js falls back to
+# hdq-ask's public address.
+[[services]]
+binding = "RN"
+service = "hdq-ask"
+
 # ── Workers Logs ──────────────────────────────────────────────────────────────
 # Declared here rather than set in the dashboard, because every deploy runs
 # through GitHub Actions from this file. A dashboard-only setting would be

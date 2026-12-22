@@ -23,3 +23,12 @@ namespace_id = "4102"
   [ratelimits.simple]
   limit = 8
   period = 60
+
+# "Fund Intel" (ask/rn.js): how often one visitor IP may start an article. The daily caps and per-visitor limits
+# are in rn.js (override with the RN_DAILY_ARTICLES, RN_DAILY_USD and RN_PER_VISITOR_DAILY variables).
+[[ratelimits]]
+name = "RN_LIMIT"
+namespace_id = "4103"
+  [ratelimits.simple]
+  limit = 4
+  period = 60
