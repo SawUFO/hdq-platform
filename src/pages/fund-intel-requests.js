@@ -3,9 +3,10 @@
  * Routes: /fund-intel (the section page and its request box) and /fund-intel/<article>
  * (The earlier Ask HDQ page that used this address is still served, unlinked, at /ask.)
  *
- * A reader names a topic; the hdq-ask Worker (ask/rn.js) searches the web for what is happening now and writes an
- * ordinary HDQ news article. It is shown with the standard article template, so it looks like every other article:
- * the one difference is the hero, a large headline on solid navy instead of a photo.
+ * An adviser taps one of HDQ's current stories and what a client is worried about (or names a topic of their own); the
+ * hdq-ask Worker (ask/rn.js) searches the web for what is happening now and writes an ordinary HDQ news article on it.
+ * The stories come straight from the article table, so the page costs nothing to draw. The article is shown with the
+ * standard article template: the one difference is the hero, a large headline on solid navy instead of a photo.
  *
  * A new article is a draft only its requester can see. Pressing "Get link", or anyone else opening the link, makes it
  * permanent and lists it here. This file only draws pages; all state lives in the Ask Worker, reached through the RN
@@ -15,7 +16,7 @@
  * it sees a Delete control on every Fund Intel article and list row, and nothing else about the site changes. Visitors
  * never get any of that markup. There is no admin panel: the key is checked by the Ask Worker (ask/rn.js).
  */
-import { pageShell, escHtml, fmtDate, fmtDateShort, DESK_CAT_CLASS, getIssueNo, htmlResponse } from '../shell.js';
+import { pageShell, escHtml, fmtDate, fmtDateShort, DESK_CAT_CLASS, DESK_DISPLAY, getIssueNo, htmlResponse } from '../shell.js';
 import { PAGE_CSS, membershipFooterBand } from './news.js';
 import { renderArticle } from './article.js';
 import { renderChart } from '../../ask/rn-chart.js';
@@ -58,7 +59,28 @@ async function rnJson(env, path) {
 }
 
 const CSS = `
-.rn-lede { font-size:16px; line-height:1.7; color:var(--n600); margin:0 0 22px; max-width:640px; }
+[hidden] { display:none !important; }
+.rn-set { border:0; margin:0; padding:0; min-width:0; }
+.rn-q { display:block; padding:0; margin:0 0 14px; font:700 clamp(21px,3.4vw,28px)/1.22 'Bricolage Grotesque',sans-serif; letter-spacing:-.012em; color:var(--navy-900); }
+.rn-stories { border-top:1px solid var(--n100); margin:0 0 30px; }
+.rn-story { position:relative; display:flex; gap:12px; align-items:flex-start; padding:15px 6px; border-bottom:1px solid var(--n100); cursor:pointer; }
+.rn-story:hover { background:var(--n50); }
+.rn-story input, .rn-chip input { position:absolute; opacity:0; width:1px; height:1px; margin:0; }
+.rn-mark { flex:none; width:19px; height:19px; margin-top:2px; border:1.5px solid var(--n400); border-radius:50%; background:#fff; box-sizing:border-box; }
+.rn-story input:checked ~ .rn-mark { border-color:var(--gold-400); background:var(--gold-400); box-shadow:inset 0 0 0 3.5px #fff; }
+.rn-story input:focus-visible ~ .rn-mark, .rn-chip input:focus-visible + span { outline:2px solid var(--navy-700); outline-offset:2px; }
+.rn-story:has(input:checked) { background:var(--n50); }
+.rn-story-body { min-width:0; }
+.rn-story-title { display:block; margin-top:6px; font:700 15px/1.35 'Bricolage Grotesque',sans-serif; color:var(--n900); }
+.rn-step { margin:0 0 6px; }
+.rn-worries { display:flex; flex-wrap:wrap; gap:9px; margin:0 0 14px; }
+.rn-chip { position:relative; display:inline-block; }
+.rn-chip span { display:inline-block; padding:12px 17px; border:1.5px solid var(--n200); border-radius:999px; background:#fff; color:var(--navy-900); font:600 14.5px/1.2 'DM Sans',sans-serif; cursor:pointer; }
+.rn-chip:hover span { border-color:var(--navy-700); }
+.rn-chip input:checked + span { background:var(--navy-900); border-color:var(--navy-900); color:#fff; }
+.rn-own-worry { display:block; width:100%; box-sizing:border-box; margin:0 0 18px; }
+.rn-btn.rn-go { padding:15px 32px; font-size:16px; }
+.rn-or { margin:34px 0 12px; padding-top:22px; border-top:1px solid var(--n100); font:700 12px/1 'DM Sans',sans-serif; letter-spacing:.09em; text-transform:uppercase; color:var(--n600); }
 .rn-form { display:flex; gap:10px; margin:0 0 10px; }
 .rn-input { flex:1; font:16px 'DM Sans',sans-serif; padding:14px 16px; border:1.5px solid var(--n200); border-radius:6px; background:#fff; color:var(--navy-900); min-width:0; }
 .rn-input:focus { outline:none; border-color:var(--gold-400); }
@@ -75,9 +97,7 @@ const CSS = `
 .rn-search { display:flex; gap:8px; }
 .rn-search input { flex:1; min-width:0; font:14px 'DM Sans',sans-serif; padding:9px 11px; border:1px solid var(--n200); border-radius:4px; }
 .rn-search button { font:600 13px 'DM Sans',sans-serif; padding:0 14px; border:1px solid var(--n200); background:#fff; border-radius:4px; cursor:pointer; }
-.rn-how { font-size:13px; line-height:1.7; color:var(--n600); }
-.rn-how p { margin:0 0 10px; }
-@media(max-width:560px){ .rn-form{flex-direction:column;} .rn-btn{padding:13px;} }
+@media(max-width:560px){ .rn-form{flex-direction:column;} .rn-btn{padding:13px;} .rn-btn.rn-go{width:100%;} }
 
 /* Article hero: the headline, large, on solid navy. Replaces the photo block. */
 .article-hero--rn { aspect-ratio:auto; min-height:230px; background:var(--navy-900); border-top:4px solid var(--gold-400); display:flex; align-items:flex-end; padding:40px 44px 38px; margin-bottom:22px; }
@@ -94,6 +114,7 @@ const CSS = `
 .rn-banner button { font:700 14px 'DM Sans',sans-serif; padding:10px 20px; border:0; border-radius:5px; background:var(--gold-400); color:var(--navy-900); cursor:pointer; }
 .rn-banner button:disabled { opacity:.6; cursor:default; }
 .rn-banner input { font:13px ui-monospace,Menlo,monospace; padding:8px 10px; border-radius:4px; border:0; min-width:260px; flex:1; }
+.rn-advantage { margin-top:34px; border-top:2px solid var(--gold-400); padding-top:16px; scroll-margin-top:100px; }
 .rn-notice { background:var(--n50); border:1px solid var(--n200); border-radius:4px; padding:14px 16px; margin-top:32px; font-size:12px; color:var(--n800); line-height:1.55; }
 .rn-notice strong { font-weight:600; }
 `;
@@ -141,12 +162,38 @@ document.addEventListener('click',function(ev){
 });
 </script>`;
 
+// What a client may be worried about, by the desk that ran the story: topics for the news, never anyone's circumstances.
+// Six at most. The link to a story is never forced; the writer says so when it is indirect.
+const WORRIES = {
+  market:    ['A market drop', 'Retirement income', 'Rates and mortgages', 'Dividends and yield', 'Inflation', 'Fund performance'],
+  geo:       ['Oil and gas prices', 'A market drop', 'Tariffs and trade', 'Inflation', 'The Canadian dollar', 'Retirement income'],
+  economy:   ['Rates and mortgages', 'Inflation', 'Jobs and the economy', 'Housing', 'Retirement income', 'A market drop'],
+  tax:       ['Taxes on investments', 'RRSPs and TFSAs', 'Retirement income', 'Estate and inheritance', 'Tax rule changes', 'Inflation'],
+  behaviour: ['A market drop', 'Missing out on gains', 'Retirement income', 'Inflation', 'Rates and mortgages', 'Savings and cash'],
+  default:   ['A market drop', 'Retirement income', 'Rates and mortgages', 'Taxes', 'Inflation', 'Oil and geopolitics'],
+};
+const worryKey = desk => (Object.hasOwn(WORRIES, desk) && desk !== 'default' ? desk : 'default');
+
+// The newest stories HDQ has run, as the home page lists them, but never one dated ahead of now. A story's date is Toronto
+// time as text, so the comparison is made with a Toronto stamp. Nothing here costs a model call.
+const torontoNow = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Toronto', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' }).format(new Date()).replace(' ', 'T');
+async function currentStories(env) {
+  try {
+    const { results = [] } = await env.DB.prepare(
+      `SELECT slug, desk, title, dek FROM articles WHERE article_type = 'article' AND published_at <= ? ORDER BY published_at DESC, id DESC LIMIT 6`).bind(torontoNow()).all();
+    return results.filter(r => r && r.title);
+  } catch { return []; }
+}
+
 const FORM_SCRIPT = `
 <script>
 (function(){
   var API=${JSON.stringify(RN_API)};
-  var form=document.getElementById('rn-form'),input=document.getElementById('rn-topic'),btn=document.getElementById('rn-go'),box=document.getElementById('rn-status');
-  if(!form)return;
+  var pick=document.getElementById('rn-pick'),own=document.getElementById('rn-form'),box=document.getElementById('rn-status');
+  if(!own)return;
+  var topic=document.getElementById('rn-topic'),timer=null;
+  var step2=document.getElementById('rn-step2'),go=document.getElementById('rn-go'),ownWorry=document.getElementById('rn-own-worry');
+  var panels=pick?[].slice.call(pick.querySelectorAll('[data-worry-panel]')):[];
   function say(html,err){box.className='rn-status'+(err?' err':'');box.innerHTML=html;box.style.display='block';}
   function last(res){
     var reader=res.body.getReader(),dec=new TextDecoder(),buf='',out=null;
@@ -157,20 +204,17 @@ const FORM_SCRIPT = `
     });})();
   }
   function post(path,body){return fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
-  function fail(e){
-    btn.disabled=false;input.disabled=false;clearInterval(timer);
-    say(((e&&e.error)||'Something went wrong. Try again in a minute.')+'',true);
-  }
-  var timer=null;
-  form.addEventListener('submit',function(ev){
-    ev.preventDefault();
-    var topic=input.value.trim();
-    if(topic.length<3){say('Name a topic first, for example small caps or Canadian bank dividends.',true);return;}
-    btn.disabled=true;input.disabled=true;
+  function story(){return pick?pick.querySelector('input[name=rn-story]:checked'):null;}
+  function worry(){var typed=ownWorry?ownWorry.value.trim():'';if(typed.length>=3)return typed;var c=pick&&pick.querySelector('input[name=rn-worry]:checked');return c?c.value:'';}
+  function sync(){if(go)go.disabled=!(story()&&worry());}
+  function lock(on){[].forEach.call(document.querySelectorAll('#rn-pick input,#rn-pick button,#rn-form input,#rn-form button'),function(e){e.disabled=on;});if(!on)sync();}
+  function fail(e){clearInterval(timer);lock(false);say(((e&&e.error)||'Something went wrong. Try again in a minute.')+'',true);}
+  function run(payload){
+    lock(true);
     var t0=Date.now(),stage='Reading today\\u2019s news';
     function tick(){say(stage+'\\u2026 '+Math.round((Date.now()-t0)/1000)+'s<small>This usually takes about a minute. Keep this page open.</small>');}
     tick();timer=setInterval(tick,1000);
-    post('/rn/start',{topic:topic}).then(function(r){return r.json().then(function(j){if(!r.ok||j.error)throw j;return j;});})
+    post('/rn/start',payload).then(function(r){return r.json().then(function(j){if(!r.ok||j.error)throw j;return j;});})
     .then(function(s){
       if(s.existing){location.href=s.existing;throw null;}
       stage='Searching current reporting and writing the article';
@@ -185,6 +229,39 @@ const FORM_SCRIPT = `
       location.href=x.v.url;
     })
     .catch(function(e){if(e===null)return;fail(e);});
+  }
+  if(pick){
+    pick.addEventListener('change',function(ev){
+      var t=ev.target;
+      if(t.name==='rn-story'){
+        var key=t.getAttribute('data-panel');
+        panels.forEach(function(p){p.hidden=p.getAttribute('data-worry-panel')!==key;});
+        [].forEach.call(pick.querySelectorAll('input[name=rn-worry]'),function(i){i.checked=false;});
+        ownWorry.value='';step2.hidden=false;
+        if(step2.scrollIntoView)step2.scrollIntoView({behavior:'smooth',block:'nearest'});
+      } else if(t.name==='rn-worry'){ownWorry.value='';}
+      sync();
+    });
+    ownWorry.addEventListener('input',function(){
+      if(ownWorry.value.trim())[].forEach.call(pick.querySelectorAll('input[name=rn-worry]'),function(i){i.checked=false;});
+      sync();
+    });
+    pick.addEventListener('submit',function(ev){
+      ev.preventDefault();
+      var s=story(),w=worry();
+      if(!s||!w){say('Pick a story, then what they are worried about.',true);return;}
+      var title=s.getAttribute('data-title'),dek=s.getAttribute('data-dek')||'';
+      // The plain topic is for an older Ask Worker. A current one reads the story and the worry and ignores it.
+      var plain=(w+': '+title).replace(/[<>{}\\[\\]\`\\\\]/g,' ').replace(/\\s+/g,' ').slice(0,160);
+      run({topic:plain,story:{title:title,dek:dek},concern:w});
+    });
+    sync();
+  }
+  own.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    var t=topic.value.trim();
+    if(t.length<3){say('Name a topic first, for example small caps or Canadian bank dividends.',true);return;}
+    run({topic:t});
   });
 })();
 </script>`;
@@ -196,37 +273,59 @@ export async function renderFundIntelIndex(env, request) {
   const items = data?.items || [];
   const issueNo = await getIssueNo(env);
   const owner = !!(await ownerKey(env, request));
+  const stories = q ? [] : await currentStories(env);
+
+  // The articles written so far. With none yet the section is left out rather than announcing an empty shelf.
   const listHtml = items.length
-    ? `<div class="news-list rn-list">${items.map(listItem(owner)).join('')}</div>`
-    : `<div class="rn-empty">${data === null ? `${SECTION} is not available right now. Please try again shortly.`
-      : q ? `Nothing here matches &ldquo;${escHtml(q)}&rdquo;.` : 'No articles here yet. Name a topic above and the first one is yours.'}</div>`;
+    ? `<div class="block-header" style="margin-top:34px;"><h6>${q ? `Search — ${escHtml(q)}` : `Recent — ${SECTION}`}</h6></div>
+      <div class="news-list rn-list">${items.map(listItem(owner)).join('')}</div>`
+    : data === null ? `<div class="rn-empty">${SECTION} is not available right now. Please try again shortly.</div>`
+    : q ? `<div class="block-header" style="margin-top:34px;"><h6>Search — ${escHtml(q)}</h6></div><div class="rn-empty">Nothing here matches &ldquo;${escHtml(q)}&rdquo;.</div>` : '';
+
+  // Step one: today's stories. Step two appears when one is tapped: what a client might be worried about, for that desk.
+  const panels = [...new Set(stories.map(s => worryKey(s.desk)))].map(key => `
+        <div class="rn-worries" role="radiogroup" aria-labelledby="rn-q2" data-worry-panel="${key}" hidden>${WORRIES[key].map(w => `
+          <label class="rn-chip"><input type="radio" name="rn-worry" value="${escHtml(w)}"><span>${escHtml(w)}</span></label>`).join('')}
+        </div>`).join('');
+  const pickHtml = stories.length ? `
+      <form class="rn-pick" id="rn-pick" autocomplete="off">
+        <fieldset class="rn-set">
+          <legend class="rn-q" id="rn-q1">Which story is your client asking about today?</legend>
+          <div class="rn-stories">${stories.map((s, i) => `
+            <label class="rn-story">
+              <input type="radio" name="rn-story" value="${i}" data-panel="${worryKey(s.desk)}" data-title="${escHtml(s.title)}" data-dek="${escHtml(s.dek || '')}">
+              <span class="rn-mark" aria-hidden="true"></span>
+              <span class="rn-story-body"><span class="cat-tag ${escHtml(DESK_CAT_CLASS[s.desk] || 'cat-market')}">${escHtml(DESK_DISPLAY[s.desk] || 'HDQ')}</span><span class="rn-story-title">${escHtml(s.title)}</span></span>
+            </label>`).join('')}
+          </div>
+        </fieldset>
+        <fieldset class="rn-set rn-step" id="rn-step2" hidden>
+          <legend class="rn-q" id="rn-q2">What are they worried about?</legend>${panels}
+          <input class="rn-input rn-own-worry" id="rn-own-worry" maxlength="80" placeholder="Or say it in your own words" aria-label="Or say what they are worried about in your own words">
+          <button class="rn-btn rn-go" id="rn-go" type="submit" disabled>Write it</button>
+          <p class="rn-hint" style="margin-top:12px;">General market news, not investment advice.</p>
+        </fieldset>
+      </form>` : '';
 
   const body = `
 <div class="content-area"><div class="container">
   <div class="content-grid">
     <div style="min-width:0;">
-      <div class="block-header"><h1>${SECTION}</h1></div>
-      <p class="rn-lede">Name a fund, a market, a sector or a topic. HDQ searches current reporting and data and writes the news article on what is moving it today, with its sources, then gives you a link.</p>
-      <form class="rn-form" id="rn-form" autocomplete="off">
-        <input class="rn-input" id="rn-topic" maxlength="160" placeholder="For example: Canadian small caps, dividend funds, the 10-year yield" aria-label="Topic">
-        <button class="rn-btn" id="rn-go" type="submit">Write it</button>
+      <div class="block-header"><h1>${SECTION}</h1></div>${pickHtml}
+      <form class="rn-own" id="rn-form" autocomplete="off">
+        ${pickHtml ? '<p class="rn-or">Or name your own topic</p>' : '<p class="rn-q">What is your client asking about today?</p>'}
+        <div class="rn-form">
+          <input class="rn-input" id="rn-topic" maxlength="160" placeholder="For example: Canadian small caps" aria-label="Topic">
+          <button class="rn-btn" id="rn-go2" type="submit">Write it</button>
+        </div>
       </form>
-      <p class="rn-hint">News, not advice. The article is written the same way for everyone.</p>
       <div class="rn-status" id="rn-status" role="status" aria-live="polite"></div>
-      <div class="block-header" style="margin-top:34px;"><h6>${q ? `Search — ${escHtml(q)}` : `Recent — ${SECTION}`}</h6></div>
       ${listHtml}
     </div>
     <aside style="display:flex;flex-direction:column;gap:28px;min-width:0;">
       <div>
         <div class="sidebar-label">Search ${SECTION}</div>
         <form class="rn-search" method="get" action="${PATH}"><input name="q" value="${escHtml(q)}" maxlength="80" aria-label="Search articles" placeholder="Search"><button type="submit">Go</button></form>
-      </div>
-      <div>
-        <div class="sidebar-label">How it works</div>
-        <div class="rn-how">
-          <p>Each article is written on request from current reporting and data, checked automatically against its sources, and published in the same format as every other HDQ article.</p>
-          <p>It is general market news. It is not tailored to anyone and is not investment advice.</p>
-        </div>
       </div>
     </aside>
   </div>
@@ -239,7 +338,7 @@ ${membershipFooterBand('en')}`;
     activeDesk: 'fundintel',
     issueNo,
     canonical: `https://hdq.ca${PATH}`,
-    metaDescription: 'Name a fund, market, sector or topic and HDQ writes the news article on what is moving it today, from current reporting and data.',
+    metaDescription: 'Pick the story a client is asking about and what worries them, and HDQ writes the news article on it from current reporting and data.',
     robots: q ? 'noindex, follow' : 'index, follow',
     ogImage: OG_IMAGE,
     extraStyle: PAGE_CSS + CSS,
@@ -256,6 +355,15 @@ export function sourcesHtml(sources, fallbackText) {
   const links = sources.filter(s => /^https?:\/\//.test(s.url) && !seen.has(s.url) && seen.add(s.url)).map(s =>
     `${escHtml(s.name)}: <a href="${escHtml(s.url)}" target="_blank" rel="nofollow noopener noreferrer" style="color:inherit;text-decoration:underline;">${escHtml(s.title || s.url)}</a>`);
   return links.join('; ') + (fallbackText ? `. ${escHtml(String(fallbackText).replace(/^Sources:[^.]*\.\s*/, ''))}` : '');
+}
+
+// "Your Advisory Advantage", the same section HDQ's own articles close with: what to check or ask when a client raises the
+// story. It follows the body. Articles written before it existed carry none, and show none.
+export function advantageHtml(a) {
+  // Written by another Worker from model output: only paragraphs and emphasis get through, with no attributes.
+  const html = typeof a?.advantage_html === 'string'
+    ? a.advantage_html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '').replace(/<(?!\/?(?:p|strong|em)\b)[^>]*>/gi, '').replace(/<(\/?)(p|strong|em)\b[^>]*>/gi, '<$1$2>').trim() : '';
+  return html ? `\n<section class="rn-advantage" id="advisory-advantage"><h2>Your Advisory Advantage</h2>${html}</section>` : '';
 }
 
 // Put the chart after the opening section, before the second heading; with fewer headings it goes at the end.
@@ -327,7 +435,7 @@ export async function renderFundIntelArticle(env, request, part, notFound) {
   const plain = v => String(v ?? '').replace(/[<>]/g, '');
   const row = {
     slug: a.slug, desk: 'fundintel', article_type: 'request', title: plain(a.title), dek: plain(a.dek),
-    brief_html: a.brief_html, body_html: withChart(a.body_html, renderChart(a.chart, { source: [...new Set((a.sources || []).map(x => x.name).filter(Boolean))].join(', ') })), respond_html: '', prospect_html: '',
+    brief_html: a.brief_html, body_html: withChart(a.body_html, renderChart(a.chart, { source: [...new Set((a.sources || []).map(x => x.name).filter(Boolean))].join(', ') })) + advantageHtml(a), respond_html: '', prospect_html: '',
     key_numbers: a.key_numbers, hero_image: '', hero_caption: '', read_time: a.read_time,
     published_at: a.published_at, tags: plain(a.tags), toolkit_gated: 0, sources_text: plain(a.sources_text),
   };

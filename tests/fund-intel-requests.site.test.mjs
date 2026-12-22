@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './fake-d1.mjs';
-import { renderFundIntelIndex, renderFundIntelArticle, sourcesHtml, withChart, handleFundIntelOwner, handleFundIntelDelete, RN_API, INDEX_SHARED } from '../src/pages/fund-intel-requests.js';
+import { renderFundIntelIndex, renderFundIntelArticle, sourcesHtml, withChart, advantageHtml, handleFundIntelOwner, handleFundIntelDelete, RN_API, INDEX_SHARED } from '../src/pages/fund-intel-requests.js';
 import worker from '../src/index.js';
 import { buildArticle, parseFields, digest } from '../ask/rn.js';
 import { articleText, searchBlocks, citedText } from '../ask/tests/helpers.mjs';
@@ -350,4 +350,118 @@ test('the router reaches the owner and delete routes and nothing broader', async
   assert.equal((await worker.fetch(get(`/fund-intel/${PART}/delete`, { Cookie: `fi_key=${KEY}` }), E, {})).status, 405);
   for (const bad of ['/fund-intel/owner/delete', '/fund-intel/owner/x', `/fund-intel/${PART}/delete/x`, '/fund-intel/a/delete', '/fund-intel/ABCDEFGHIJ/delete'])
     assert.equal((await worker.fetch(post(bad, {}, { Cookie: `fi_key=${KEY}` }), E, {})).status, 404, bad);
+});
+
+
+// ── The top of the page: today's stories, what a client is worried about, and the adviser section ──
+const STORIES = [
+  { slug: '2025/12/18/a1', desk: 'geo', title: 'After the Hormuz oil rally, Trans Mountain\u2019s monthly set-aside is about to fall to 10%', dek: 'Producers with committed space keep the Pacific price.', at: '2025-12-18T08:58:19' },
+  { slug: '2025/12/18/a2', desk: 'market', title: 'Micron expects a quarter of its backlog to become revenue within a year', dek: 'A <b>standfirst</b> & "more"', at: '2025-12-18T08:56:19' },
+  { slug: '2025/12/18/a3', desk: 'tax', title: 'Ottawa\u2019s $150 Million Expands On-Reserve Home Financing', dek: '', at: '2025-12-18T08:54:19' },
+  { slug: '2025/12/17/a1', desk: 'economy', title: 'Calgary vacancy hit 10.2% in rentals built in the past five years', dek: 'Rents.', at: '2025-12-17T08:01:10' },
+  { slug: '2025/12/17/a2', desk: 'behaviour', title: 'Why investors sell near the bottom', dek: 'Sentiment.', at: '2025-12-17T07:59:10' },
+  { slug: '2025/12/17/a3', desk: 'mystery', title: 'A story from a desk the page has no list for', dek: 'Other.', at: '2025-12-17T07:57:10' },
+  { slug: '2025/12/16/a1', desk: 'market', title: 'The seventh story is left off', dek: 'Old.', at: '2025-12-16T06:47:03' },
+  { slug: '2025/12/19/hdq-weekend', desk: 'weekend', type: 'weekend', title: 'The weekend edition is not a story to ask about', dek: 'x', at: '2025-12-19T07:00:00' },
+  { slug: '2025/12/19/thread', desk: 'thread', type: 'thread', title: 'The daily thread is not a story either', dek: 'x', at: '2025-12-19T16:00:00' },
+  { slug: '2999/01/01/future', desk: 'market', title: 'A story dated in the future is not shown yet', dek: 'x', at: '2999-01-01T08:00:00' },
+];
+function seed(db, rows) {
+  const st = db.raw.prepare('INSERT INTO articles (slug, desk, article_type, title, dek, brief_html, body_html, published_at) VALUES (?,?,?,?,?,?,?,?)');
+  for (const r of rows) st.run(r.slug, r.desk, r.type || 'article', r.title, r.dek, '', '', r.at);
+}
+const withStories = (rn = fakeRn({ items: [] })) => { const e = env(rn); seed(e.DB, STORIES); return e; };
+const indexHtml = async (e, path = '/fund-intel') => (await renderFundIntelIndex(e, get(path))).text();
+
+test('the top of the page asks which story, lists the newest HDQ stories, and offers worries that fit the story\u2019s desk', async () => {
+  const html = await indexHtml(withStories());
+  assert.ok(html.includes('Which story is your client asking about today?') && html.includes('What are they worried about?'));
+  const titles = [...html.matchAll(/data-title="([^"]*)"/g)].map(m => m[1]);
+  assert.equal(titles.length, 6, 'six stories, newest first');
+  assert.deepEqual(titles.map(t => t.split(' ')[0]), ['After', 'Micron', 'Ottawa\u2019s', 'Calgary', 'Why', 'A']);
+  for (const left of ['seventh story', 'weekend edition', 'daily thread', 'future']) assert.ok(!html.includes(left), `${left} is not offered`);
+  assert.ok(html.includes('data-title="Ottawa\u2019s $150 Million Expands On-Reserve Home Financing"'));
+  // each story carries its desk; a desk the page has no list for gets the general one
+  assert.deepEqual([...html.matchAll(/data-panel="([^"]+)"/g)].map(m => m[1]), ['geo', 'market', 'tax', 'economy', 'behaviour', 'default']);
+  assert.ok(html.includes('cat-geo">Geopolitical</span>') && html.includes('cat-tax">Tax &amp; Wealth</span>') && html.includes('cat-market">HDQ</span>'));
+  // one hidden panel of worries per desk shown, never more than six, and they suit the desk
+  const panels = [...html.matchAll(/data-worry-panel="([^"]+)" hidden>([\s\S]*?)<\/div>/g)];
+  assert.deepEqual(panels.map(m => m[1]), ['geo', 'market', 'tax', 'economy', 'behaviour', 'default']);
+  const chips = key => [...panels.find(m => m[1] === key)[2].matchAll(/<input type="radio" name="rn-worry" value="([^"]+)"/g)].map(m => m[1]);
+  for (const [key] of panels.map(m => [m[1]])) assert.ok(chips(key).length >= 4 && chips(key).length <= 6, key);
+  assert.ok(chips('geo').includes('Oil and gas prices') && chips('tax').includes('RRSPs and TFSAs') && chips('economy').includes('Rates and mortgages'));
+  assert.ok(!chips('geo').includes('RRSPs and TFSAs'));
+  assert.ok(chips('default').includes('Retirement income'));
+  assert.ok(/<fieldset class="rn-set rn-step" id="rn-step2" hidden>/.test(html), 'the second question appears only after a story is tapped');
+  assert.ok(/id="rn-go" type="submit" disabled>Write it</.test(html), 'the button waits for a story and a worry');
+  assert.ok(html.includes('id="rn-own-worry"') && html.includes('Or say it in your own words'));
+  // a headline and standfirst are text, never markup
+  assert.ok(html.includes('data-dek="A &lt;b&gt;standfirst&lt;/b&gt; &amp; &quot;more&quot;"') && !html.includes('<b>standfirst'));
+  // the earlier box stays, as a second way in
+  assert.ok(html.includes('id="rn-form"') && html.includes('id="rn-topic"') && html.includes('Or name your own topic'));
+  assert.ok(html.includes('General market news, not investment advice.'));
+});
+
+test('the page says nothing about how it works, how it is made or what format it is in', async () => {
+  const html = await indexHtml(withStories());
+  for (const phrase of ['How it works', 'same format', 'every other HDQ article', 'checked automatically', 'ritten on request', 'No articles here yet', 'written the same way', 'Name a topic above'])
+    assert.ok(!html.includes(phrase), phrase);
+});
+
+test('with no articles yet the shelf is left out rather than announced as empty', async () => {
+  const empty = await indexHtml(withStories(fakeRn({ items: [] })));
+  assert.ok(!empty.includes('Recent \u2014 Fund Intel') && !empty.includes('class="news-list rn-list"') && !empty.includes('No articles'));
+  const listed = await indexHtml(withStories(fakeRn()));
+  assert.ok(listed.includes('Recent \u2014 Fund Intel') && listed.includes('class="news-list rn-list"') && listed.includes(`href="/fund-intel/${PART}"`));
+  const none = await indexHtml(withStories(fakeRn({ items: [] })), '/fund-intel?q=zzz');
+  assert.ok(none.includes('Nothing here matches') && none.includes('Search \u2014 zzz'));
+});
+
+test('with no stories to offer, in a search, or if the database fails, the page is just the topic box', async () => {
+  const bare = await indexHtml(env(fakeRn({ items: [] })));
+  assert.ok(!bare.includes('id="rn-pick"') && bare.includes('id="rn-topic"') && bare.includes('<p class="rn-q">What is your client asking about today?</p>'));
+  assert.ok(!bare.includes('Or name your own topic'), 'no "or" when there is nothing to be an alternative to');
+  assert.ok(bare.includes('placeholder="For example: Canadian small caps'));
+  assert.ok(!(await indexHtml(withStories(), '/fund-intel?q=oil')).includes('id="rn-pick"'));
+  const res = await renderFundIntelIndex({ DB: { prepare() { throw new Error('down'); } }, RN: fakeRn({ items: [] }) }, get('/fund-intel'));
+  assert.equal(res.status, 200);
+  assert.ok(!(await res.text()).includes('id="rn-pick"'));
+});
+
+test('the page script is valid and sends the story and the worry, with a plain topic for an older Ask Worker', async () => {
+  const html = await indexHtml(withStories());
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(t => t.includes('rn-pick'));
+  assert.equal(scripts.length, 1);
+  assert.doesNotThrow(() => new Function(scripts[0]));
+  for (const needle of ["post('/rn/start',payload)", 'run({topic:plain,story:{title:title,dek:dek},concern:w})', 'run({topic:t})', "getAttribute('data-title')", "getAttribute('data-dek')", JSON.stringify(RN_API)])
+    assert.ok(scripts[0].includes(needle), needle);
+  assert.ok(html.includes('Path=/fund-intel'));
+});
+
+test('an article closes with Your Advisory Advantage, after the body and chart and before the notice', async () => {
+  const html = await (await renderFundIntelArticle(env(fakeRn()), get(`/fund-intel/${PART}`), PART, notFound)).text();
+  assert.equal(count(html, 'id="advisory-advantage"'), 1);
+  assert.ok(html.includes('<h2>Your Advisory Advantage</h2>'));
+  assert.ok(html.includes('<p>When a client asks whether the small-cap rally is broad'));
+  const at = html.indexOf('id="advisory-advantage"');
+  assert.ok(at > html.indexOf('What to watch next') && at > html.indexOf('hdq-chart') && at < html.indexOf('class="rn-notice"'));
+  assert.equal(count(html, '<h1'), 1, 'still one headline only');
+});
+
+test('an article stored before the adviser line existed shows no such section', async () => {
+  const { advantage_html, ...old } = sample();
+  assert.ok(advantage_html);
+  const html = await (await renderFundIntelArticle(env(fakeRn({ article: old })), get(`/fund-intel/${PART}`), PART, notFound)).text();
+  assert.ok(!html.includes('advisory-advantage') && !html.includes('Your Advisory Advantage'));
+  assert.equal(advantageHtml({}), '');
+  assert.equal(advantageHtml({ advantage_html: 42 }), '');
+  assert.equal(advantageHtml({ advantage_html: '   ' }), '');
+});
+
+test('stray markup in a stored adviser line is stripped before it reaches the page', async () => {
+  const article = { ...sample(), advantage_html: '<p onclick="x()">Compare the <strong style="a">1.2%</strong> gain.</p><script>alert(1)</script><img src=x onerror=alert(2)><style>p{display:none}</style>' };
+  const html = await (await renderFundIntelArticle(env(fakeRn({ article })), get(`/fund-intel/${PART}`), PART, notFound)).text();
+  const section = html.match(/<section class="rn-advantage"[\s\S]*?<\/section>/)[0];
+  assert.equal(section, '<section class="rn-advantage" id="advisory-advantage"><h2>Your Advisory Advantage</h2><p>Compare the <strong>1.2%</strong> gain.</p></section>');
+  for (const bad of ['alert(1)', 'alert(2)', 'display:none}', 'onerror']) assert.ok(!html.includes(bad), bad);
 });

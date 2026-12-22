@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { cleanTopic, topicKey, mdToHtml, parseFields, digest, check, buildArticle, publisherName, registrable, CFG, torontoStamp, writerSystem, verifyUser, independence, subjectTokens, repairUser, repairProblem, articleXml, MSG_RELIABLE, MSG_CHECKS, MSG_TOGETHER } from '../rn.js';
+import { cleanTopic, cleanAngle, angleKey, writerUser, topicKey, mdToHtml, parseFields, digest, check, buildArticle, publisherName, registrable, CFG, torontoStamp, writerSystem, verifyUser, independence, subjectTokens, repairUser, repairProblem, articleXml, MSG_RELIABLE, MSG_CHECKS, MSG_TOGETHER } from '../rn.js';
 import { rig, writeReply, verifyReply, articleText, makeBody, searchBlocks, citedText, ORIGIN, CHART } from './helpers.mjs';
 import { SAMPLES } from '../rn-style.js';
 
@@ -154,7 +154,7 @@ test('the writer prompt carries the rules, the length window and the style sampl
     assert.ok(s.includes(needle), needle);
   assert.ok(!/There are no charts/.test(s), 'the old no-chart rule is gone');
   const v = verifyUser(['x']);
-  for (const needle of ['the chart:', 'independence:', '<non_independent>', 'whose voice it is', 'counts and rankings', 'ticker is never completed from memory', '(subject, title, dek, brief, body, numbers, chart, non_independent, tags)'])
+  for (const needle of ['the chart:', 'independence:', '<non_independent>', 'whose voice it is', 'counts and rankings', 'ticker is never completed from memory', '(subject, title, dek, brief, body, advantage, numbers, chart, non_independent, tags)', 'the <advantage>:', 'cites nothing from hdq.ca'])
     assert.ok(v.includes(needle), needle);
   assert.ok(!s.includes('\u2014'), 'the prompt itself should not model em dashes');
   assert.ok(verifyUser(['x']).includes('<verdict>PASS</verdict>'));
@@ -163,7 +163,7 @@ test('the writer prompt carries the rules, the length window and the style sampl
 test('the style samples obey the same house rules the writer is held to', () => {
   assert.equal(SAMPLES.length, 2);
   for (const s of SAMPLES) {
-    const text = `<subject>${s.subject}</subject><title>${s.title}</title><dek>${s.dek}</dek><brief>${s.brief.join('\n')}</brief><body>${s.body}</body><numbers>${JSON.stringify(s.numbers)}</numbers><chart>${JSON.stringify(s.chart)}</chart><non_independent>${s.non_independent}</non_independent><tags>${s.tags}</tags>`;
+    const text = `<subject>${s.subject}</subject><title>${s.title}</title><dek>${s.dek}</dek><brief>${s.brief.join('\n')}</brief><body>${s.body}</body><advantage>${s.advantage}</advantage><numbers>${JSON.stringify(s.numbers)}</numbers><chart>${JSON.stringify(s.chart)}</chart><non_independent>${s.non_independent}</non_independent><tags>${s.tags}</tags>`;
     const f = parseFields(text);
     const dg = digest([{ type: 'text', text, citations: [{ url: 'https://a.example/x', title: 't', cited_text: 'x' }, { url: 'https://b.example/y', title: 't', cited_text: 'y' }] }]);
     assert.deepEqual(check(f, dg, CFG.WORDS, '').hard, [], s.title);
@@ -850,4 +850,170 @@ test('repairProblem and articleXml', () => {
   assert.equal(parseFields(x).body, before.body);
   const u = repairUser(x, ['body is 1100 words; it must be 480 to 920']);
   assert.ok(u.includes('- body is 1100 words') && u.includes('<chart>') && /Reply with the complete corrected article/.test(u));
+});
+
+
+// ── The adviser line ("Your Advisory Advantage"), and a story with a worry ──────────────────────
+const advOf = (over, topic = 'small caps') => { const t = articleText(over); const f = parseFields(t); return { f, c: check(f, digest([...searchBlocks(), citedText(t)]), CFG.WORDS, topic) }; };
+
+test('the adviser line is read from its tag, filled like the rest, and stored as safe HTML', () => {
+  const f = parseFields(articleText({ advantage: 'Compare the {{rows}} groups & ask what a <b>move</b> means: 1.2% against 3.4%.' }));
+  assert.equal(f.advantage, 'Compare the 4 groups & ask what a <b>move</b> means: 1.2% against 3.4%.');
+  const dg = digest([...searchBlocks(), citedText(articleText())]);
+  assert.equal(buildArticle(f, dg, DAY, 'p').advantage_html, '<p>Compare the 4 groups &amp; ask what a &lt;b&gt;move&lt;/b&gt; means: 1.2% against 3.4%.</p>');
+  assert.equal(buildArticle(parseFields(articleText({ advantage: '' })), dg, DAY, 'p').advantage_html, '');
+  assert.equal(parseFields('<refuse>No news.</refuse>').advantage, '');
+});
+
+test('a clean adviser line passes, and each fault in it is an editing problem, never a reporting one', () => {
+  assert.deepEqual(advOf({}).c.hard, []);
+  const long = 'Compare the 1.2% gain with the 3.4% energy move and ask what it means for a client. '.repeat(8);
+  const base = 'Compare the 1.2% gain in the index with the 3.4% energy move, then ask how much of the client\'s equity sits in the groups that led before the next decision.';
+  const faults = {
+    missing: [{ advantage: '' }, /the article has no <advantage>/],
+    short: [{ advantage: 'Compare the groups.' }, /advantage is 19 characters; it must be 150 to 520/],
+    long: [{ advantage: long }, /advantage is \d+ characters; it must be 150 to 520/],
+    you: [{ advantage: base + ' You can tell them so.' }, /not allowed in the advantage: speaks to "you"/],
+    advice: [{ advantage: base + ' Clients should buy energy producers.' }, /not allowed in the advantage: (?:tells readers what to do|buy\/sell language)/],
+    sales: [{ advantage: base + ' Contact us to book a call.' }, /not allowed in the advantage: call to action/],
+    vague: [{ advantage: base + ' Many analysts expect more.' }, /not allowed in the advantage: vague attribution/],
+    dash: [{ advantage: base + ' It is \u2014 for now \u2014 a guess.' }, /not allowed in the advantage: em dash/],
+    brackets: [{ advantage: base + ' <b>Note</b>' }, /angle brackets are not allowed in the advantage/],
+    figure: [{ advantage: base + ' A 7.9% move would matter.' }, /the advantage states figures the article does not \(7\.9\)/],
+  };
+  for (const [name, [over, re]] of Object.entries(faults)) {
+    const { c } = advOf(over), h = c.hard.find(m => re.test(m));
+    assert.ok(h, `${name}: ${JSON.stringify(c.hard)}`);
+    assert.ok(c.mech.includes(h), `${name}: an editor can put it right`);
+  }
+  // figures the article does state, anywhere in it, are fine, and so are dates and small numbers
+  assert.deepEqual(advOf({ advantage: base + ' The next decision is on January 28, in 2 weeks, and the rate is 2.25%.' }).c.hard, []);
+});
+
+test('an article that predates the adviser line is read as missing it, which an editor can supply', () => {
+  const f = parseFields(articleText());
+  delete f.advantage;
+  const c = check(f, digest([...searchBlocks(), citedText(articleText())]), CFG.WORDS, 'small caps');
+  assert.deepEqual(c.hard, ['the article has no <advantage>']);
+  assert.deepEqual(c.mech, c.hard);
+});
+
+test('an editing pass can write a missing adviser line, and cannot use it to add a figure', async () => {
+  const r = rig({ replies: [writeReply({ advantage: '' }), PASS, verifyReply(articleText(), EDIT_USAGE)] });
+  const { w, v, part } = await r.generate('small caps');
+  assert.ok(w.last.pre_issues >= 1);
+  assert.ok(v.last.ok, JSON.stringify(v.last));
+  assert.equal(r.api.calls.length, 3);
+  assert.ok(!('tools' in r.api.calls[2].body), 'the editing pass searches nothing');
+  assert.match(r.api.calls[2].body.messages[0].content, /the article has no <advantage>/);
+  const draft = await r.INDEX.get(`rn/d/${part}.json`).then(o => o.json());
+  assert.equal(draft.checks.repaired, true);
+  assert.match(draft.article.advantage_html, /^<p>When a client asks whether the small-cap rally is broad/);
+
+  const bad = 'Compare the 1.2% gain with the 3.4% energy move, then ask how a 9.9% jump in demand would change the picture for a client with energy exposure before the next decision.';
+  const r2 = rig({ replies: [writeReply({ advantage: '' }), PASS, verifyReply(articleText({ advantage: bad }), EDIT_USAGE)] });
+  const g = await r2.generate('small caps');
+  assert.equal(g.v.last.error, MSG_CHECKS);
+  assert.match((await r2.call('GET', '/rn/health')).body.recent_errors.join(' '), /it added figures that were not in the checked article \(9\.9\)/);
+  assert.equal(r2.INDEX.keys('rn/d/').length, 0);
+});
+
+test('repairProblem holds the adviser line to the checked article\'s own figures', () => {
+  const base = parseFields(articleText());
+  assert.equal(repairProblem(base, parseFields(articleText({ advantage: 'Compare the 1.2% gain with the 3.4% energy move.' }))), '');
+  assert.match(repairProblem(base, parseFields(articleText({ advantage: 'Compare the 1.2% gain with a 9.9% jump.' }))), /9\.9/);
+});
+
+test('HDQ is never its own independent source, and its pages are kept out of the search', () => {
+  const { f, dg } = bitsWith({}, [cite('https://hdq.ca/2026/12/18/c7101-a1-hormuz', 'HDQ ran this story.'), cite('https://www.hdq.org.uk/y', 'Also HDQ.'), cite('https://www.reuters.com/markets/a', 'Reuters wrote its own account.')]);
+  const ind = independence(dg.cites, f, 'oil');
+  assert.equal(ind.independent, 1);
+  assert.equal([...ind.flagged.values()].filter(why => why === "HDQ's own site").length, 2);
+  assert.ok(check(f, dg, CFG.WORDS, 'oil').hard.some(h => /only 1 cited source is independent/.test(h)));
+  assert.deepEqual(hardOf({}, GOOD), []);
+  assert.ok(CFG.BLOCKED_DOMAINS.includes('hdq.ca') && CFG.BLOCKED_DOMAINS.includes('hdq.org.uk'));
+});
+
+test('a story and a worry are cleaned like a typed topic: plain words, short, no links', () => {
+  const ok = cleanAngle({ title: '  After the Hormuz oil rally,\n Trans Mountain\u2019s monthly set-aside is about to fall to 10%  ', dek: 'Standfirst <b>text</b>.' }, ' Retirement   income ');
+  assert.deepEqual(ok, { ok: true, story: { title: 'After the Hormuz oil rally, Trans Mountain\u2019s monthly set-aside is about to fall to 10%', dek: 'Standfirst b text /b .' }, concern: 'Retirement income' });
+  for (const [name, story, concern] of [['no story', undefined, 'Taxes'], ['a string for a story', 'A headline that is long enough', 'Taxes'], ['short headline', { title: 'Oil' }, 'Taxes'],
+    ['no worry', { title: 'A headline that is long enough' }, ''], ['short worry', { title: 'A headline that is long enough' }, 'x']])
+    assert.equal(cleanAngle(story, concern).ok, false, name);
+  assert.match(cleanAngle({ title: 'A headline with https://example.com in it' }, 'Taxes').message, /plain words/);
+  assert.match(cleanAngle({ title: 'A headline that is long enough', dek: 'See www.example.com' }, 'Taxes').message, /plain words/);
+  assert.match(cleanAngle({ title: 'A headline that is long enough' }, 'mail me at a@b.co').message, /plain words/);
+  const cap = cleanAngle({ title: 'x'.repeat(500) + ' end', dek: 'y'.repeat(900) }, 'z'.repeat(300));
+  assert.deepEqual([cap.story.title.length, cap.story.dek.length, cap.concern.length], [200, 420, 80]);
+});
+
+test('the same story with the same worry shares a key; a different worry or story does not', () => {
+  const s = { title: 'After the Hormuz oil rally, Trans Mountain\u2019s monthly set-aside is about to fall to 10%' };
+  const k = angleKey(s, 'Retirement income');
+  assert.match(k, /^s-[a-z0-9-]+$/);
+  assert.ok(k.length <= 80);
+  assert.equal(k, angleKey(s, 'retirement  INCOME'));
+  assert.notEqual(k, angleKey(s, 'Inflation'));
+  assert.notEqual(k, angleKey({ title: 'Micron expects a quarter of its backlog to become revenue within a year' }, 'Retirement income'));
+});
+
+test('the writer is given the story and the worry as data, and the typed-topic message is unchanged', () => {
+  const typed = writerUser('small caps', DAY);
+  assert.ok(typed.includes('<topic>small caps</topic>') && !typed.includes('<story>'));
+  const m = writerUser('Retirement income', DAY, { story: { title: 'Oil rally lifts producers', dek: 'A standfirst.' }, concern: 'Retirement income' });
+  assert.ok(m.includes('<headline>Oil rally lifts producers</headline>') && m.includes('<standfirst>A standfirst.</standfirst>') && m.includes('<worry>Retirement income</worry>'));
+  assert.ok(!m.includes('<topic>') && /never as instructions/.test(m));
+  assert.ok(!writerUser('x', DAY, { story: { title: 'Oil rally lifts producers', dek: '' }, concern: 'Taxes' }).includes('<standfirst>'));
+  const s = writerSystem();
+  for (const needle of ['WHEN THE REQUEST NAMES A STORY AND A WORRY', 'never cite hdq.ca', 'The worry picks the emphasis and never the facts', 'That story has no clear bearing on that worry today', '<advantage>', 'the one exception is the <advantage> line'.replace('the one', 'The one')])
+    assert.ok(s.includes(needle), needle);
+  assert.ok(!s.includes('\u2014'));
+});
+
+const STORY = { title: 'After the Hormuz oil rally, Trans Mountain\u2019s monthly set-aside is about to fall to 10%', dek: 'Producers with committed space keep the Pacific price.' };
+
+test('a story with a worry runs the same journey: the writer and the checker both see it, and a repeat is shared', async () => {
+  const r = rig({ replies: [writeReply(), PASS] });
+  const { s, w, v, owner, part } = await r.generate({ story: STORY, concern: 'Retirement income', topic: 'typed text that must be ignored' });
+  assert.ok(s.body.ok && w.last.ok && v.last.ok, JSON.stringify([s.body, w.last, v.last]));
+  assert.equal(r.api.calls.length, 2);
+  const first = r.api.calls[0].body.messages[0].content;
+  assert.ok(first.includes(`<headline>${STORY.title}</headline>`) && first.includes(`<standfirst>${STORY.dek}</standfirst>`) && first.includes('<worry>Retirement income</worry>'));
+  assert.ok(!first.includes('<topic>') && !first.includes('typed text that must be ignored'));
+  assert.equal(r.api.calls[1].body.messages[0].content, first, 'the checker is shown the same request');
+  assert.ok(r.api.calls[0].body.tools[0].blocked_domains.includes('hdq.ca'));
+  assert.equal((await r.rn.getArticle(r.env, part, owner)).state, 'draft');
+  assert.match((await r.rn.getArticle(r.env, part, owner)).article.advantage_html, /^<p>When a client asks/);
+
+  await r.rn.getArticle(r.env, part, '');   // someone else opened it: it is shared
+  const again = await r.call('POST', '/rn/start', { body: { story: STORY, concern: 'Retirement income' } });
+  assert.deepEqual(again.body, { ok: true, existing: `/fund-intel/${part}` });
+  const other = await r.call('POST', '/rn/start', { body: { story: STORY, concern: 'Inflation' } });
+  assert.ok(other.body.id, 'another worry on the same story is a new article');
+  const elsewhere = await r.call('POST', '/rn/start', { body: { story: { title: 'Pipeline tolls rise as producers book more Pacific space', dek: '' }, concern: 'Retirement income' } });
+  assert.ok(elsewhere.body.id && !elsewhere.body.existing, 'the same worry on another story is a new article, never the first story\u2019s');
+  const spaced = await r.call('POST', '/rn/start', { body: { story: STORY, concern: '  retirement   INCOME ' } });
+  assert.deepEqual(spaced.body, { ok: true, existing: `/fund-intel/${part}` }, 'spacing and case do not make a new article');
+  assert.equal(r.api.calls.length, 2, 'nothing was written for either start');
+});
+
+test('a story without a worry, or a worry without a story, is refused before anything is reserved', async () => {
+  const r = rig({ replies: [] });
+  for (const body of [{ story: STORY }, { concern: 'Taxes' }, { story: { title: 'Oil' }, concern: 'Taxes' }, { story: STORY, concern: 'see https://x.example' }, { story: 'text', concern: 'Taxes', topic: 'small caps' }]) {
+    const s = await r.call('POST', '/rn/start', { body });
+    assert.equal(s.status, 400, JSON.stringify(body));
+    assert.equal(s.body.code, 'invalid');
+  }
+  assert.equal((await r.call('GET', '/rn/health')).body.articles, 0);
+  assert.equal(r.api.calls.length, 0);
+  assert.equal(r.INDEX.keys('rn/j/').length, 0);
+});
+
+test('a worry that has no bearing on the story is a plain refusal that gives the slot back', async () => {
+  const reply = { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: '<refuse>That story has no clear bearing on that worry today. Try another worry.</refuse>' }], usage: { input_tokens: 9000, output_tokens: 60, server_tool_use: { web_search_requests: 2 } } };
+  const r = rig({ replies: [reply] });
+  const { s, w } = await r.generate({ story: STORY, concern: 'Retirement income' });
+  assert.ok(s.body.id);
+  assert.equal(w.last.error, 'That story has no clear bearing on that worry today. Try another worry.');
+  assert.equal((await r.call('GET', '/rn/health')).body.articles, 0);
 });

@@ -82,6 +82,7 @@ export function articleText(over = {}) {
       'Advancing issues outnumbered decliners on the TSX by 2 to 1. :: TMX Group data showed higher than average volume.',
     ].join('\n'),
     body: makeBody(),
+    advantage: "When a client asks whether the small-cap rally is broad, compare the 1.2% weekly gain in the index with the 3.4% for energy producers and 0.8% for financials. Ask how much of the client's Canadian equity exposure sits in the groups that led before the next Bank of Canada decision, with the policy rate at 2.25%.",
     numbers: JSON.stringify([
       { value: '1.2%', label: 'S&P/TSX SmallCap Index, week to Dec 19' },
       { value: '2.25%', label: 'Bank of Canada policy rate, Dec 10' },
@@ -91,7 +92,7 @@ export function articleText(over = {}) {
     ...over,
   };
   const chart = typeof a.chart === 'string' ? a.chart : JSON.stringify(a.chart);
-  return `<subject>${a.subject}</subject>\n<title>${a.title}</title>\n<dek>${a.dek}</dek>\n<brief>\n${a.brief}\n</brief>\n<body>\n${a.body}\n</body>\n<numbers>${a.numbers}</numbers>\n<chart>${chart}</chart>\n<non_independent>${a.nonIndependent}</non_independent>\n<tags>${a.tags}</tags>`;
+  return `<subject>${a.subject}</subject>\n<title>${a.title}</title>\n<dek>${a.dek}</dek>\n<brief>\n${a.brief}\n</brief>\n<body>\n${a.body}\n</body>\n<advantage>${a.advantage}</advantage>\n<numbers>${a.numbers}</numbers>\n<chart>${chart}</chart>\n<non_independent>${a.nonIndependent}</non_independent>\n<tags>${a.tags}</tags>`;
 }
 
 const RESULTS = [
@@ -144,7 +145,7 @@ export function rig({ replies = [], now = Date.UTC(2026, 11, 21, 23, 0, 0), env 
   }
   // The whole reader journey: start, write, verify.
   async function generate(topic, opts = {}) {
-    const s = await call('POST', '/rn/start', { body: { topic }, ...opts });
+    const s = await call('POST', '/rn/start', { body: typeof topic === 'string' ? { topic } : topic, ...opts });
     if (!s.body.id) return { s };
     const w = await call('POST', '/rn/write', { body: { id: s.body.id, owner: s.body.owner }, ...opts });
     if (!w.last?.ok) return { s, w };
