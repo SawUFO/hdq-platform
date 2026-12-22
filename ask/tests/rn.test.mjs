@@ -955,6 +955,12 @@ test('the same story with the same worry shares a key; a different worry or stor
   assert.equal(k, angleKey(s, 'retirement  INCOME'));
   assert.notEqual(k, angleKey(s, 'Inflation'));
   assert.notEqual(k, angleKey({ title: 'Micron expects a quarter of its backlog to become revenue within a year' }, 'Retirement income'));
+  // two stories that open with the same words are still two articles, and punctuation or spacing alone is not a new story
+  const a = { title: 'The Bank of England\u2019s 5-4 hold puts February pay settlements in focus for Canadian savers' };
+  const b = { title: 'The Bank of England\u2019s 5-4 hold puts February pay settlements in focus for UK gilt holders' };
+  assert.notEqual(angleKey(a, 'Inflation'), angleKey(b, 'Inflation'));
+  assert.equal(angleKey(a, 'Inflation'), angleKey({ title: ' The Bank of England\u2019s 5\u20134 hold puts  February pay settlements in focus for Canadian savers! ' }, 'inflation'));
+  assert.ok(angleKey(a, 'Inflation').length <= 80 && angleKey(a, '???').length <= 80 && !/--/.test(angleKey(a, '???')));
 });
 
 test('the writer is given the story and the worry as data, and the typed-topic message is unchanged', () => {

@@ -97,8 +97,11 @@ export function topicKey(t) {
   const key = [...new Set(toks)].sort().join('-');
   return (key || kebab(t, 60) || 'topic').slice(0, 80);
 }
-// The same story with the same worry is the same article, so it is shared rather than written twice.
-export const angleKey = (story, concern) => `s-${kebab(story.title, 44)}-${kebab(concern, 26)}`.replace(/-+$/, '');
+// The same story with the same worry is the same article, so it is shared rather than written twice. The readable part is
+// only the start of each; a checksum of the whole headline and worry keeps two stories that open with the same words apart.
+const fnv = t => { let h = 0x811c9dc5; for (const ch of t) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); };
+export const angleKey = (story, concern) =>
+  `s-${kebab(story.title, 40)}-${kebab(concern, 24)}-${fnv(`${kebab(story.title, 300)}|${kebab(concern, 100)}`)}`.replace(/-{2,}/g, '-');
 
 // ── Markdown (the writer's format) to safe HTML. Everything is escaped first; no links, no raw HTML. ──
 function inlineMd(s) {
