@@ -1,3 +1,4 @@
+import { weeklyRoute } from './pages/weekly-commentary.js';
 import { sourceReferencePage } from './pages/source-reference.js';
 /**
  * HDQ Platform — Cloudflare Worker
@@ -262,6 +263,8 @@ export default {
     const path = url.pathname.replace(/\/$/, '') || '/';
 
     try {
+      const weekly = weeklyRoute(request, path);
+      if (weekly) return weekly;
       const source = path.match(/^\/(fr\/)?sources\/([a-f0-9]{32})$/);
       if (source && (request.method === 'GET' || request.method === 'HEAD')) {
         return await sourceReferencePage(env, source[2], source[1] ? 'fr' : 'en');

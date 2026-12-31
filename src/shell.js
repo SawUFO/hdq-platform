@@ -12,6 +12,7 @@ import {
   FR_DESK_PATH, FR_DESK_DISPLAY, FR_DESK_BYLINE, FR_ROUTES, FR_UI,
   FR_FOOTER, FR_SITE, FR_STATIC, FR_DATE_ARRAYS, fmtDateFR, fmtDateShortFR,
 } from './fr-strings.js';
+import { weeklyEnabled, weeklyPath } from './weekly/editions.js';
 import { COPY, URLS, institutionalHref, footerContactColumn } from './site-copy.js';
 
 /**
@@ -157,13 +158,14 @@ export function pageShell(bodyHtml, opts = {}) {
   const instLabel = COPY[fr ? 'fr' : 'en'].institutionalLabel;
   const navLinks = fr ? [
     { href: '/fr',                          label: FR_UI.news,     key: 'news' },
+    ...(weeklyEnabled ? [{ href: weeklyPath('fr'), label: 'Commentaire hebdomadaire', key: 'weekly-commentary' }] : []),
     { href: `/fr/${FR_ROUTES.archive}`,     label: FR_UI.archive,  key: 'archive' },
     { href: institutionalHref('fr'),        label: instLabel,      key: 'institutional' },
     { href: URLS.standards.fr,              label: 'Normes éditoriales', key: 'standards' },
     { href: aboutHref,                      label: FR_UI.about,    key: 'about' },
   ] : [
     { href: '/news',                        label: 'News',                key: 'news' },
-    { href: '/fund-intel',                  label: 'Fund Intel',          key: 'fund-intel' },
+    (weeklyEnabled ? {href: weeklyPath('en'), label: 'Client Weekly Commentary', key: 'weekly-commentary'} : { href: '/fund-intel', label: 'Fund Intel', key: 'fund-intel' }),
     { href: '/charts',                      label: 'Charts',              key: 'charts' },
     { href: '/archive',                     label: 'Archives',            key: 'archive' },
     { href: institutionalHref('en'),        label: instLabel,             key: 'institutional' },
