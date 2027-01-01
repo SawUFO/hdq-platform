@@ -158,14 +158,14 @@ export function pageShell(bodyHtml, opts = {}) {
   const instLabel = COPY[fr ? 'fr' : 'en'].institutionalLabel;
   const navLinks = fr ? [
     { href: '/fr',                          label: FR_UI.news,     key: 'news' },
-    ...(weeklyEnabled ? [{ href: weeklyPath('fr'), label: 'Commentaire hebdomadaire', key: 'weekly-commentary' }] : []),
+    ...(weeklyEnabled ? [{ href: weeklyPath('fr'), label: 'Commentaire hebdomadaire pour les clients', key: 'weekly-commentary' }] : []),
     { href: `/fr/${FR_ROUTES.archive}`,     label: FR_UI.archive,  key: 'archive' },
     { href: institutionalHref('fr'),        label: instLabel,      key: 'institutional' },
     { href: URLS.standards.fr,              label: 'Normes éditoriales', key: 'standards' },
     { href: aboutHref,                      label: FR_UI.about,    key: 'about' },
   ] : [
     { href: '/news',                        label: 'News',                key: 'news' },
-    (weeklyEnabled ? {href: weeklyPath('en'), label: 'Client Weekly Commentary', key: 'weekly-commentary'} : { href: '/fund-intel', label: 'Fund Intel', key: 'fund-intel' }),
+    (weeklyEnabled ? {href: weeklyPath('en'), label: 'Weekly Commentary for Clients', key: 'weekly-commentary'} : { href: '/fund-intel', label: 'Fund Intel', key: 'fund-intel' }),
     { href: '/charts',                      label: 'Charts',              key: 'charts' },
     { href: '/archive',                     label: 'Archives',            key: 'archive' },
     { href: institutionalHref('en'),        label: instLabel,             key: 'institutional' },

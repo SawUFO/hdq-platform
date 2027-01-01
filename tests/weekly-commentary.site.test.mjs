@@ -9,6 +9,7 @@ import {pageShell} from '../src/shell.js';
 const get = p=>new Request('https://hdq.ca'+p);
 const fixture = lang=>({
  title: lang==='fr'?'Un titre fictif assez long pour vérifier la mise en page du commentaire hebdomadaire pour les investisseurs canadiens':'A deliberately long fictional headline for testing the weekly commentary layout with Canadian investors',
+ marketSnapshot:[{label:'Test snapshot',value:'Fictitious value',note:'Fictitious note',ref:1}],
  summary: lang==='fr'?'Contenu de test fictif, aucun fait financier.':'Fictional test text, not financial information.',
  sections:[{heading:'Test A',paragraphs:['Example & <script> not executable.'],refs:[1]},{heading:'Test B',paragraphs:['Fictional second section.'],refs:[2]}],
  sources:[{label:'Fictional source A',url:'https://example.com/a',date:'2026-12-20'},{label:'Fictional source B',url:'https://example.com/b',date:'2026-12-21'}],
@@ -28,9 +29,14 @@ test('both article routes, index, no body brand, escaped text, chart/copy/disclo
  for(const [lang,base] of [['en','/weekly-commentary'],['fr','/fr/commentaire-hebdomadaire']]){
   const res=weeklyRoute(get(base+'/'+s.id),base+'/'+s.id,[s]), html=await res.text();assert.equal(res.status,200);
   assert.ok(html.includes(s[lang].title));assert.ok(html.includes('lang="'+(lang==='fr'?'fr-CA':'en-CA')+'"'));assert.ok(!/hdq\.ca|HDQ_LOGO|<script> not executable/i.test(html));
-  assert.ok(html.includes('&lt;script&gt;'));assert.ok(html.includes('Fictional chart'));assert.ok(html.includes('source-1'));assert.ok(copyText(s,lang).includes('https://example.com/a'));assert.ok(copyText(s,lang).includes(lang==='fr'?'Renseignements importants':'Important information'));
+  assert.ok(html.includes('&lt;script&gt;'));assert.ok(html.includes('Fictional chart'));assert.ok(html.includes('Test only'));assert.ok(html.includes('Test snapshot'));assert.ok(copyText(s,lang).includes('Test snapshot'));assert.ok(copyText(s,lang).includes('Test only'));assert.ok(html.includes('source-1'));assert.ok(copyText(s,lang).includes('https://example.com/a'));assert.ok(copyText(s,lang).includes(lang==='fr'?'Renseignements importants':'Important information'));
   assert.ok((await weeklyRoute(get(base),base,[s]).text()).includes(s[lang].title));assert.equal(weeklyRoute(get(base+'/unknown'),base+'/unknown',[s]).status,404);
  }
+});
+test('old landing redirect activates only with a real complete pair',()=>{
+ const req=get('/fund-intel'); assert.equal(weeklyRoute(req,'/fund-intel',[]),null);
+ const redirect=weeklyRoute(req,'/fund-intel',[sample()]); assert.equal(redirect.status,302);assert.equal(redirect.headers.get('location'),'https://hdq.ca/weekly-commentary');
+ assert.equal(weeklyRoute(get('/fund-intel/owner'),'/fund-intel/owner',[sample()]),null);
 });
 test('identity supports long names and is not in free article',()=>{
  const s=sample();s.en.identity={name:'Fictitious Name, CFP, CFA',title:'Fictitious senior investment specialist',firm:'Fictitious investment firm with a long name',bio:'Long fictional biography for layout. '.repeat(12),contact:'test@example.com',website:'https://example.com'};

@@ -22,6 +22,7 @@ export function validateEditions(editions, opts={}) {
       need(Array.isArray(p.sections)&&p.sections.length>=2&&p.sections.every(s=>str(s.heading)&&Array.isArray(s.paragraphs)&&s.paragraphs.length&&s.paragraphs.every(str)&&Array.isArray(s.refs)&&s.refs.length&&s.refs.every(n=>Number.isInteger(n)&&n>=1&&n<=p.sources?.length)), loc+': sections and numbered references');
       need(Array.isArray(p.sources)&&p.sources.length>=2&&p.sources.every(s=>str(s.label)&&https(s.url)&&date(s.date)&&s.date<=e.cutoff?.slice(0,10)),loc+': dated sources');
       need(!forbidden.test(JSON.stringify(p)),loc+': transferable content must be neutral; use primary sources instead of house links');
+      if(p.marketSnapshot!==undefined) need(Array.isArray(p.marketSnapshot)&&p.marketSnapshot.length>0&&p.marketSnapshot.every(x=>str(x.label)&&str(x.value)&&str(x.note)&&Array.isArray(x.refs||[x.ref])&&(x.refs||[x.ref]).length&&(x.refs||[x.ref]).every(n=>Number.isInteger(n)&&n>=1&&n<=p.sources?.length)),loc+': market snapshot references');
       if(p.chart){
         const c=p.chart;
         need([c.title,c.unit,c.period,c.method,c.alt,c.rights].every(str)&&https(c.sourceUrl)&&str(c.sourceLabel)&&date(c.asOf)&&c.asOf<=e.cutoff?.slice(0,10),loc+': chart metadata/rights');

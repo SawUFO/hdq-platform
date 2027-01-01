@@ -3,6 +3,9 @@ import { renderArticle, renderIndex, labels } from '../weekly/render.js';
 import { htmlResponse, pageShell } from '../shell.js';
 export function weeklyRoute(request,path,items=editions){
  const lang=path.startsWith('/fr/')?'fr':'en',base=weeklyPath(lang);
+ // Only replace the old public landing destination once a real pair exists.
+ // Keep deep article/owner endpoints intact for retention and rollback.
+ if(items.length && path==='/fund-intel' && ['GET','HEAD'].includes(request.method)) return Response.redirect(new URL(weeklyPath('en'),request.url).href,302);
  if(path!==base&&!path.startsWith(base+'/'))return null;
  if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD'}});
  if(!items.length)return new Response('Not found',{status:404});
